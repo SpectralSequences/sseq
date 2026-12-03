@@ -1,6 +1,9 @@
 //! This module defines [`MuResolutionHomomorphism`], which is a chain map from a
 //! [`FreeChainComplex`].
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex},
+};
 
 use algebra::{
     MuAlgebra,
@@ -42,6 +45,9 @@ where
     ///
     /// It holds this chain map and its secondary lifts, and is `None` for an unnamed homomorphism.
     save_dir: SaveDirectory,
+    /// Held across [`extend_profile`](Self::extend_profile): a step checks `next_degree` and then
+    /// appends, so two concurrent extensions of one map would compute and push the same bidegree.
+    extend_lock: Mutex<()>,
 }
 
 impl<const U: bool, CC1, CC2> MuResolutionHomomorphism<U, CC1, CC2>
@@ -69,6 +75,7 @@ where
             maps: OnceBiVec::new(shift.s()),
             shift,
             save_dir,
+            extend_lock: Mutex::new(()),
         }
     }
 
@@ -254,7 +261,14 @@ where
     /// This assumes in yet-uncomputed bidegrees, the homology of the source consists only of
     /// decomposables (e.g. it is trivial). More precisely, we assume
     /// [`MuResolutionHomomorphism::extend_step_raw`] can be called with `extra_images = None`.
+    ///
+    /// Concurrent calls on one map run one at a time, so do not extend a map from a parallel job
+    /// spawned while extending that same map.
     pub fn extend_profile<AUX: Sync>(&self, max: BidegreeRange<AUX>) {
+        let _guard = self
+            .extend_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.get_map_ensure_length(max.s() - 1);
 
         sseq::coordinates::iter_s_t(

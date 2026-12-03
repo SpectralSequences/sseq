@@ -954,6 +954,42 @@ mod tests {
         ));
     }
 
+    /// Threads extending one shared product map at once all finish, and agree with a map extended
+    /// alone.
+    #[test]
+    fn test_concurrent_extensions_of_a_shared_product_map() {
+        use algebra::module::homomorphism::ModuleHomomorphism;
+
+        let max = Bidegree::n_s(30, 10);
+        let res = Arc::new(construct_standard::<false, _, _>("S_2", None).unwrap());
+        res.compute_through_stem(max + Bidegree::n_s(0, 1));
+        let ring = ExtAlgebra::new(Arc::clone(&res));
+        let h0 = BidegreeGenerator::new(Bidegree::n_s(0, 1), 0);
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let map = ring.generator_product_map(h0);
+                    barrier.wait();
+                    map.extend_through_stem(max);
+                });
+            }
+        });
+
+        let alone = ExtAlgebra::new(Arc::clone(&res)).generator_product_map(h0);
+        alone.extend_through_stem(max);
+        let shared = ring.generator_product_map(h0);
+        for s in 1..=max.s() {
+            let (a, b) = (alone.get_map(s), shared.get_map(s));
+            assert_eq!(a.next_degree(), b.next_degree(), "s = {s}");
+            for t in a.min_degree()..a.next_degree() {
+                for i in 0..a.source().number_of_gens_in_degree(t) {
+                    assert_eq!(a.output(t, i), b.output(t, i), "s = {s}, t = {t}, gen {i}");
+                }
+            }
+        }
+    }
+
     /// Asking about a bidegree before it is resolved must not cache it as empty.
     #[test]
     fn test_uncomputed_cohomology_is_not_cached() {
