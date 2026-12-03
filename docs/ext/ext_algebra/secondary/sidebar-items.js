@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["SecondaryCoboundary","SecondaryExtAlgebra","SecondaryProduct"]};
+window.SIDEBAR_ITEMS = {"fn":["with_d2"],"struct":["SecondaryCoboundary","SecondaryExtAlgebra","SecondaryExtModule","SecondaryProduct"]};
