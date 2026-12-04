@@ -187,7 +187,10 @@ impl_binomial!(u32);
 impl_binomial!(u16);
 impl_binomial!(i32);
 
-/// Residues mod 4 packed two bits apiece, indexed by `2 * min(carries, 2) + parity`.
+/// The 2-adic valuation of 4: a binomial coefficient with at least this many carries is 0 mod 4.
+const MOD4_VALUATION: u32 = 4u32.trailing_zeros();
+
+/// Residues mod 4 packed two bits apiece, indexed by `2 * min(carries, MOD4_VALUATION) + parity`.
 ///
 /// Only the no-carry entries depend on the parity: one carry gives 2 and more give 0.
 const MOD4_BY_CARRIES_AND_PARITY: u32 = 0b00_00_10_10_11_01;
@@ -197,10 +200,14 @@ const MOD4_BY_CARRIES_AND_PARITY: u32 = 0b00_00_10_10_11_01;
 /// The carries of `k + m` are the bits of `n ^ k ^ m`. Reading the result from
 /// [`MOD4_BY_CARRIES_AND_PARITY`] rather than branching on the carry count keeps the cost
 /// independent of the inputs, which otherwise mispredict on mixed odd and even coefficients.
+///
+/// For the same reason `k > n` is computed rather than rejected up front: `m` wraps, the result is
+/// meaningless, and the final mask zeroes it. Capping the carries at [`MOD4_VALUATION`] keeps the
+/// table shift in range on that path.
 #[inline]
 fn binomial4_u64(n: u64, k: u64) -> u8 {
     let m = n.wrapping_sub(k);
-    let carries = (n ^ k ^ m).count_ones().min(2);
+    let carries = (n ^ k ^ m).count_ones().min(MOD4_VALUATION);
     let parity = ((k & (m >> 1)) | (m & (k >> 1))).count_ones() & 1;
     let ans = (MOD4_BY_CARRIES_AND_PARITY >> (2 * (2 * carries + parity))) & 3;
     (ans as u8) & 0u8.wrapping_sub((k <= n) as u8)
