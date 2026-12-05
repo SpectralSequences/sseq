@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["direct_binomial"],"macro":[["impl_binomial",1]],"trait":["Binomial"]};
+window.SIDEBAR_ITEMS = {"constant":["MOD4_BY_CARRIES_AND_PARITY","MOD4_VALUATION"],"fn":["binomial4_u64","direct_binomial"],"macro":[["impl_binomial",1]],"trait":["Binomial"]};
