@@ -12,7 +12,7 @@ use crate::{
     chain_complex::{ChainComplex, FreeChainComplex},
     lift::{LiftPrep, LiftRequest, Liftable},
     resolution_homomorphism::ResolutionHomomorphism,
-    save::{SaveDirectory, SaveKind},
+    save::SaveDirectory,
 };
 
 // Another instance of https://github.com/rust-lang/rust/issues/91380
@@ -31,10 +31,8 @@ pub struct ChainHomotopy<
     lock: Mutex<()>,
     /// Homotopies, indexed by the filtration of the target of f - g.
     homotopies: OnceBiVec<Arc<FreeModuleHomomorphism<U::Module>>>,
-    /// Save directory for this homotopy and any secondary lift built from it.
-    /// Set to a `homotopies/{left}__{right}` subgroup of the source's save_dir
-    /// when both `left` and `right` are named, `None` otherwise so that
-    /// homotopies between anonymous homs don't pollute the store.
+    /// Where this homotopy and any secondary lift of it are saved: the homotopy `{left}__{right}`
+    /// out of the source's complex, if the source is saved and both maps are named.
     save_dir: SaveDirectory,
 }
 
@@ -55,8 +53,13 @@ impl<
         {
             SaveDirectory::Store(
                 parent
-                    .subgroup(&format!("homotopies/{}__{}", left.name(), right.name()))
-                    .expect("Failed to create homotopies subgroup"),
+                    .homotopy(
+                        &format!("{}__{}", left.name(), right.name()),
+                        left.save_dir().store(),
+                        right.save_dir().store(),
+                        left.shift + right.shift,
+                    )
+                    .expect("Failed to open the saved homotopy"),
             )
         } else {
             SaveDirectory::None
@@ -206,13 +209,8 @@ impl<
         }
 
         if let Some(store) = self.save_dir.store()
-            && let Some(data) = store.read(SaveKind::ChainHomotopy, source).unwrap()
+            && let Some(outputs) = store.map_values(source, num_gens, target_dim).unwrap()
         {
-            let mut cursor = &data[..];
-            let mut outputs = Vec::with_capacity(num_gens);
-            for _ in 0..num_gens {
-                outputs.push(FpVector::from_bytes(p, target_dim, &mut cursor).unwrap());
-            }
             return HomotopyPrep::Done(
                 self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs),
             );
@@ -295,13 +293,7 @@ impl<
         outputs: &[FpVector],
     ) -> std::ops::Range<i32> {
         if let Some(store) = self.save_dir.store() {
-            let mut buf = Vec::new();
-            for row in outputs {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store
-                .write(SaveKind::ChainHomotopy, pending.source, &buf)
-                .unwrap();
+            store.write_map_values(pending.source, outputs).unwrap();
         }
         self.homotopies[pending.source.s()]
             .add_generators_from_rows_ooo(pending.source.t(), outputs.to_vec())

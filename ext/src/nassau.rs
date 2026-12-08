@@ -14,7 +14,6 @@ use algebra::{
     },
 };
 use anyhow::anyhow;
-use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 use fp::{
     matrix::{AugmentedMatrix, Matrix, Subspace},
     prime::{Prime, ValidPrime},
@@ -26,7 +25,7 @@ use sseq::coordinates::{Bidegree, BidegreeGenerator};
 
 use crate::{
     chain_complex::{AugmentedChainComplex, ChainComplex, FiniteChainComplex, FreeChainComplex},
-    save::{NassauCommand, NassauQiWriter, SaveDirectory, SaveKind},
+    save::{ComplexKind, NassauCommand, NassauQiWriter, SaveDirectory, StepWrite},
     utils::parallel::ParallelGuard,
 };
 
@@ -383,12 +382,8 @@ impl Iterator for SubalgebraIterator {
     }
 }
 
-/// Whether to persist quasi-inverses to the save store during resolution. Disabled by
-/// `EXT_NASSAU_NO_SAVE_QI`, in which case only the differentials are written — they are orders of
-/// magnitude smaller. Reading is unaffected: `apply_quasi_inverse` uses a saved quasi-inverse when
-/// the store has one and recomputes it on demand otherwise.
-static SAVE_QI: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("EXT_NASSAU_NO_SAVE_QI").is_none());
+/// The default of [`Resolution::save_quasi_inverse`]: set by `EXT_NASSAU_SAVE_QI`.
+static SAVE_QI: LazyLock<bool> = LazyLock::new(|| std::env::var_os("EXT_NASSAU_SAVE_QI").is_some());
 
 /// Force `apply_quasi_inverse` to recompute rather than read a saved quasi-inverse, even when one
 /// exists in the store. Used to measure the recompute cost in isolation.
@@ -480,6 +475,12 @@ pub struct Resolution<M: ZeroModule<Algebra = MilnorAlgebra>> {
     target: Arc<FiniteChainComplex<M>>,
     chain_maps: OnceBiVec<Arc<FreeModuleHomomorphism<M>>>,
     save_dir: SaveDirectory,
+    /// Whether to save quasi-inverses as well as differentials.
+    ///
+    /// They are orders of magnitude larger than the differentials, and `apply_quasi_inverse`
+    /// recomputes a missing one on demand (see `RecomputeReader`), so saving them only trades
+    /// space for the time of that recomputation.
+    pub save_quasi_inverse: bool,
     /// How many times the quasi-inverse at each bidegree was recomputed, for tests.
     #[cfg(test)]
     pub(crate) qi_recomputes: dashmap::DashMap<Bidegree, usize>,
@@ -518,7 +519,12 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         let target = Arc::new(FiniteChainComplex::ccdz(module));
         if let Some(store) = save_dir.store() {
             let algebra = target.algebra();
-            store.bind_to_algebra(algebra.magic(), algebra.prime().as_u32(), algebra.prefix())?;
+            store.bind_to_algebra(
+                ComplexKind::Nassau,
+                algebra.magic(),
+                algebra.prime().as_u32(),
+                algebra.prefix(),
+            )?;
         }
 
         Ok(Self {
@@ -532,6 +538,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             target,
             max_degree,
             save_dir,
+            save_quasi_inverse: *SAVE_QI,
             #[cfg(test)]
             qi_recomputes: dashmap::DashMap::new(),
         })
@@ -635,23 +642,19 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         Ok(())
     }
 
-    fn write_differential(
-        &self,
-        b: Bidegree,
-        num_new_gens: usize,
-        target_dim: usize,
-    ) -> anyhow::Result<()> {
+    /// Queue the differentials of the generators added at `b`.
+    fn write_differential(&self, b: Bidegree, num_new_gens: usize) -> anyhow::Result<()> {
         if let Some(store) = self.save_dir.store() {
-            let mut buf = Vec::new();
-            buf.write_u64::<LittleEndian>(num_new_gens as u64)?;
-            buf.write_u64::<LittleEndian>(target_dim as u64)?;
-
-            for n in 0..num_new_gens {
-                self.differential(b.s())
-                    .output(b.t(), n)
-                    .to_bytes(&mut buf)?;
-            }
-            store.write(SaveKind::NassauDifferential, b, &buf)?;
+            let differentials = (0..num_new_gens)
+                .map(|n| self.differential(b.s()).output(b.t(), n).clone())
+                .collect();
+            store.write_step(
+                b,
+                StepWrite {
+                    differentials,
+                    ..Default::default()
+                },
+            )?;
         }
         Ok(())
     }
@@ -697,9 +700,9 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         next.compute_basis(b.t());
         let next_dim = next.dimension_from_gens_below(b.t(), next_bound);
 
-        // Skip writing the quasi-inverse when `EXT_NASSAU_NO_SAVE_QI` is set; `apply_quasi_inverse`
-        // recomputes it on demand from the differential (see `RecomputeReader`).
-        let mut f = if *SAVE_QI && let Some(store) = self.save_dir.store() {
+        let mut f = if self.save_quasi_inverse
+            && let Some(store) = self.save_dir.store()
+        {
             Some(store.nassau_qi_writer(
                 b - Bidegree::s_t(1, 0),
                 next_dim as u64,
@@ -867,7 +870,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             w.finish()?;
         }
 
-        self.write_differential(b, num_new_gens, target_dim)?;
+        self.write_differential(b, num_new_gens)?;
         Ok(())
     }
 
@@ -949,7 +952,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         differential.set_quasi_inverse(t, None);
 
         if b.s() > 0 {
-            self.write_differential(b, num_new_gens, target_res_dim)?;
+            self.write_differential(b, num_new_gens)?;
         }
         Ok(())
     }
@@ -998,7 +1001,6 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     }
 
     fn step_resolution_with_result(&self, b: Bidegree) -> anyhow::Result<()> {
-        let p = self.prime();
         let set_data = || {
             let d = &self.differentials[b.s()];
             let c = &self.chain_maps[b.s()];
@@ -1021,27 +1023,15 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         // the chain map is zero.
         if b.s() > 0
             && let Some(store) = self.save_dir.store()
-            && let Some(data) = store.read(SaveKind::NassauDifferential, b)?
+            && let Some(step) = store.step(b, false)?
         {
             tracing::info!(%b, "Loading differential");
 
-            let mut f = std::io::Cursor::new(data);
-            let num_new_gens = f.read_u64::<LittleEndian>()? as usize;
-            // This need not be equal to `target_res_dimension`. If we saved a big resolution
-            // and now only want to load up to a small stem, then `target_res_dimension` will
-            // be smaller. If we have previously saved a small resolution up to a stem and now
-            // want to resolve further, it will be bigger.
-            let saved_target_res_dimension = f.read_u64::<LittleEndian>()? as usize;
-
-            self.add_generators(b, num_new_gens);
-
-            let mut d_targets = Vec::with_capacity(num_new_gens);
-
-            for _ in 0..num_new_gens {
-                d_targets.push(FpVector::from_bytes(p, saved_target_res_dimension, &mut f)?);
-            }
-
-            self.differentials[b.s()].add_generators_from_rows(b.t(), d_targets);
+            // The saved vectors have the target dimension of the run that wrote them, which need
+            // not be the current one: a save resolved further than this run reaches is longer,
+            // one resolved less far is shorter.
+            self.add_generators(b, step.differentials.len());
+            self.differentials[b.s()].add_generators_from_rows(b.t(), step.differentials);
             self.chain_maps[b.s()].extend_by_zero(b.t());
 
             set_data();

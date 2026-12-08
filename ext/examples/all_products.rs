@@ -17,7 +17,7 @@ use ext::{
 /// - `EXT_PER_MAP=1` extends each map on its own instead of batching them through
 ///   [`ExtModule::extend_all_products`], for a side-by-side timing.
 /// - `EXT_NASSAU_RECOMPUTE_QI=1` forces recompute-on-demand even when quasi-inverses were saved
-///   (`EXT_NASSAU_NO_SAVE_QI=1` on the *resolve* stores only the differentials in the first place).
+///   (only a *resolve* run with `EXT_NASSAU_SAVE_QI=1` saves them in the first place).
 /// - `EXT_DUMP_PRODUCTS=1` prints the full multiplication table, sorted, instead of the number of
 ///   maps, so the batched and per-map paths can be diffed.
 ///

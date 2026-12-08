@@ -16,7 +16,7 @@ use crate::{
     CCC,
     chain_complex::{AugmentedChainComplex, BoundedChainComplex, ChainComplex, FiniteChainComplex},
     resolution::{Resolution, UnstableResolution},
-    save::{SaveDirectory, ZarrSaveStore},
+    save::SaveDirectory,
 };
 
 // We build docs with --all-features so the docs are at the feature = "nassau" version
@@ -303,8 +303,8 @@ where
     Ok(resolution)
 }
 
-/// Pin the save store (if any) to this module spec and record it, so the directory both rejects
-/// reuse for a different complex and is self-describing. Propagates the identity-mismatch error.
+/// Identify the complex in the save (if any) by its module spec, so that each module resolved
+/// into one save keeps its own data, and the save records how to rebuild it.
 fn bind_module_spec(save_dir: &SaveDirectory, spec: &Value) -> anyhow::Result<()> {
     if let Some(store) = save_dir.store() {
         store.bind_module_spec(spec)?;
@@ -312,32 +312,31 @@ fn bind_module_spec(save_dir: &SaveDirectory, spec: &Value) -> anyhow::Result<()
     Ok(())
 }
 
-/// Reconstruct a resolution from a save directory alone, without re-supplying the module spec.
+/// Reconstruct a resolution from a save alone, without re-supplying the module spec.
 ///
-/// Reads the `module_spec` and `algebra_prefix` that [`construct`] recorded on the store at
-/// creation time, rebuilds the [`Config`], and resolves back into the same directory. The rebuilt
-/// spec is re-checked against the stored one by
-/// [`bind_module_spec`](crate::save::ZarrSaveStore::bind_module_spec), so a directory whose
-/// contents don't match its recorded spec is rejected rather than silently mixing data.
-///
-/// Errors if the directory carries no recorded spec — e.g. it was created through the raw
-/// [`MuResolution::new_with_save`](crate::resolution::MuResolution::new_with_save) API with a
-/// programmatically-built complex rather than through [`construct`].
+/// Reads the module spec and algebra that [`construct`] recorded, rebuilds the [`Config`], and
+/// resolves back into the same save. Errors unless the save holds exactly one complex of the kind
+/// [`construct`] builds that was created through [`construct`] (one built in code records no spec).
 pub fn construct_from_save(save_dir: impl AsRef<Path>) -> anyhow::Result<QueryModuleResolution> {
     let save_dir = save_dir.as_ref().to_owned();
-    let attrs = ZarrSaveStore::read_root_attributes(&save_dir)
-        .with_context(|| format!("Failed to open save store at {save_dir:?}"))?;
-    let module = attrs.get("module_spec").cloned().with_context(|| {
-        format!(
-            "Save store at {save_dir:?} has no recorded module spec; it was not created through \
-             `construct`, so the complex cannot be reconstructed from the directory alone"
-        )
-    })?;
-    let algebra = attrs
-        .get("algebra_prefix")
-        .and_then(|v| v.as_str())
-        .with_context(|| format!("Save store at {save_dir:?} has no recorded algebra"))?;
-    let config: Config = (module, algebra).try_into()?;
+    let kind = if cfg!(feature = "nassau") {
+        "nassau"
+    } else {
+        "standard"
+    };
+    let complexes: Vec<_> = crate::save::list_complexes(&save_dir)
+        .with_context(|| format!("Failed to open save at {save_dir:?}"))?
+        .into_iter()
+        .filter(|c| c.kind == kind && !c.spec.is_null())
+        .collect();
+    let [complex] = &complexes[..] else {
+        anyhow::bail!(
+            "Save at {save_dir:?} holds {} {kind} resolutions with a recorded module spec; \
+             construct_from_save needs exactly one",
+            complexes.len()
+        );
+    };
+    let config: Config = (complex.spec.clone(), complex.algebra_prefix.as_str()).try_into()?;
     construct(config, Some(save_dir))
 }
 

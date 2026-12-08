@@ -35,7 +35,7 @@ pub use crate::{
 use crate::{
     chain_complex::{ChainComplex, FreeChainComplex},
     lift::{LiftError, LiftPrep, LiftRequest, Liftable, MultiLift},
-    save::{SaveDirectory, SaveKind},
+    save::SaveDirectory,
 };
 
 pub static LAMBDA_BIDEGREE: Bidegree = Bidegree::n_s(0, 1);
@@ -255,7 +255,7 @@ impl<A: PairAlgebra + Send + Sync> SecondaryHomotopy<A> {
             let _tracing_guard = tracing_span.enter();
             let g = BidegreeGenerator::s_t(s, t, idx);
             if let Some(store) = dir.store()
-                && let Some(data) = store.read(SaveKind::SecondaryComposite, g).unwrap()
+                && let Some(data) = store.secondary_composite(g).unwrap()
             {
                 return SecondaryComposite::from_bytes(
                     Arc::clone(&self.target),
@@ -282,7 +282,7 @@ impl<A: PairAlgebra + Send + Sync> SecondaryHomotopy<A> {
             if let Some(store) = dir.store() {
                 let mut buf = Vec::new();
                 composite.to_bytes(&mut buf).unwrap();
-                store.write(SaveKind::SecondaryComposite, g, &buf).unwrap();
+                store.write_secondary_composite(g, buf).unwrap();
             }
 
             composite
@@ -424,23 +424,16 @@ pub trait SecondaryLift: Sync + Sized {
         }
 
         if let Some(store) = self.save_dir().store()
-            && let Some(data) = store.read(SaveKind::SecondaryIntermediate, g).unwrap()
+            && let Some(v) = store.secondary_intermediate(g).unwrap()
         {
-            // The target dimension can depend on whether we resolved to stem
-            let mut cursor = &data[..];
-            let dim = cursor.read_u64::<LittleEndian>().unwrap() as usize;
-            return FpVector::from_bytes(self.prime(), dim, &mut cursor).unwrap();
+            // The length is the saved one, which depends on how far the target was resolved.
+            return v;
         }
 
         let result = self.compute_intermediate(g);
 
         if let Some(store) = self.save_dir().store() {
-            let mut buf = Vec::new();
-            buf.write_u64::<LittleEndian>(result.len() as u64).unwrap();
-            result.to_bytes(&mut buf).unwrap();
-            store
-                .write(SaveKind::SecondaryIntermediate, g, &buf)
-                .unwrap();
+            store.write_secondary_intermediate(g, &result).unwrap();
         }
 
         result
@@ -488,7 +481,7 @@ pub trait SecondaryLift: Sync + Sized {
             }
             // Check if we have a saved homotopy
             if let Some(store) = self.save_dir().store()
-                && store.exists(SaveKind::SecondaryHomotopy, g.degree())
+                && store.has_secondary_homotopy(g.degree()).unwrap()
             {
                 return;
             }
@@ -556,7 +549,6 @@ pub trait SecondaryLift: Sync + Sized {
         if homotopy.homotopies.next_degree() > b.t() {
             return SecondaryHomotopyPrep::Done(b.t()..b.t() + 1);
         }
-        let p = self.prime();
         let shift = self.shift();
         let target_b = b - shift - Bidegree::s_t(0, 1);
 
@@ -567,13 +559,8 @@ pub trait SecondaryLift: Sync + Sized {
         let target_dim = target.module(target_b.s()).dimension(target_b.t());
 
         if let Some(store) = self.save_dir().store()
-            && let Some(data) = store.read(SaveKind::SecondaryHomotopy, b).unwrap()
+            && let Some(results) = store.secondary_homotopy(b, num_gens, target_dim).unwrap()
         {
-            let mut cursor = &data[..];
-            let mut results = Vec::with_capacity(num_gens);
-            for _ in 0..num_gens {
-                results.push(FpVector::from_bytes(p, target_dim, &mut cursor).unwrap());
-            }
             return SecondaryHomotopyPrep::Done(
                 self.homotopies()[b.s()]
                     .homotopies
@@ -651,20 +638,8 @@ pub trait SecondaryLift: Sync + Sized {
         }
 
         if let Some(store) = self.save_dir().store() {
-            let mut buf = Vec::new();
-            for row in results {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store.write(SaveKind::SecondaryHomotopy, b, &buf).unwrap();
-
-            for i in 0..num_gens {
-                store
-                    .delete(
-                        SaveKind::SecondaryIntermediate,
-                        BidegreeGenerator::new(b, i),
-                    )
-                    .unwrap();
-            }
+            debug_assert_eq!(results.len(), num_gens);
+            store.write_secondary_homotopy(b, results).unwrap();
         }
 
         Ok(self.homotopies()[b.s()]

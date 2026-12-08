@@ -434,21 +434,17 @@ mod tests {
         let max = Bidegree::n_s(12, 6);
         let lift_h0 = |delete_s2: bool| {
             let tempdir = tempfile::TempDir::new().unwrap();
-            let res = Arc::new(
-                crate::utils::construct_nassau("S_2", Some(tempdir.path().to_owned())).unwrap(),
-            );
+            let mut res =
+                crate::utils::construct_nassau("S_2", Some(tempdir.path().to_owned())).unwrap();
+            res.save_quasi_inverse = true;
+            let res = Arc::new(res);
             res.compute_through_stem(max);
 
             if delete_s2 {
-                let mut deleted = 0;
-                for entry in std::fs::read_dir(tempdir.path().join("qi")).unwrap() {
-                    let path = entry.unwrap().path();
-                    let qi = path.join(crate::save::SaveKind::NassauQi.name());
-                    if path.to_str().unwrap().ends_with("_s2") && qi.exists() {
-                        std::fs::remove_dir_all(qi).unwrap();
-                        deleted += 1;
-                    }
-                }
+                let store = res.save_dir().store().unwrap();
+                let deleted = store
+                    .delete_quasi_inverses_at(crate::save::QiKind::Nassau, 2)
+                    .unwrap();
                 assert!(deleted > 0);
             }
 

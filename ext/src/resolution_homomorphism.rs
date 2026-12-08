@@ -9,6 +9,7 @@ use algebra::{
         homomorphism::{ModuleHomomorphism, MuFreeModuleHomomorphism},
     },
 };
+use anyhow::Context;
 use fp::{
     matrix::Matrix,
     vector::{FpSliceMut, FpVector},
@@ -19,7 +20,7 @@ use sseq::coordinates::{Bidegree, BidegreeGenerator, BidegreeRange};
 use crate::{
     chain_complex::{AugmentedChainComplex, BoundedChainComplex, ChainComplex, FreeChainComplex},
     lift::{LiftPrep, LiftRequest, Liftable},
-    save::{SaveDirectory, SaveKind},
+    save::{Provenance, SaveDirectory},
 };
 
 pub type ResolutionHomomorphism<CC1, CC2> = MuResolutionHomomorphism<false, CC1, CC2>;
@@ -38,10 +39,8 @@ where
     pub target: Arc<CC2>,
     maps: OnceBiVec<Arc<MuFreeModuleHomomorphism<U, CC2::Module>>>,
     pub shift: Bidegree,
-    /// Save directory for this homomorphism's chain map and the data of any
-    /// secondary lift built from it. Set to a `products/{name}` subgroup of
-    /// the source's save_dir when `name` is non-empty; `None` otherwise so
-    /// that anonymous homomorphisms don't pollute the store.
+    /// Where this map and any secondary lift of it are saved: the map named `name` out of the
+    /// source's complex, if the source is saved and the map is named.
     save_dir: SaveDirectory,
 }
 
@@ -57,8 +56,9 @@ where
         {
             SaveDirectory::Store(
                 parent
-                    .subgroup(&format!("products/{name}"))
-                    .expect("Failed to create products subgroup"),
+                    .map(&name, target.save_dir().store(), shift)
+                    .with_context(|| format!("Failed to open the saved map {name:?}"))
+                    .unwrap(),
             )
         } else {
             SaveDirectory::None
@@ -104,6 +104,17 @@ where
 
     pub fn save_dir(&self) -> &SaveDirectory {
         &self.save_dir
+    }
+
+    /// Record how this map is built in its save, refusing a save that holds a different lift
+    /// under the same name.
+    fn set_provenance(&self, how: &Provenance) {
+        if let Some(store) = self.save_dir.store() {
+            store
+                .set_provenance(how)
+                .with_context(|| format!("Failed to open the saved map {:?}", self.name))
+                .unwrap();
+        }
     }
 }
 
@@ -346,13 +357,8 @@ where
         }
 
         if let Some(store) = self.save_dir.store()
-            && let Some(data) = store.read(SaveKind::ChainMap, input).unwrap()
+            && let Some(outputs) = store.map_values(input, num_gens, fx_dimension).unwrap()
         {
-            let mut cursor = &data[..];
-            let mut outputs = Vec::with_capacity(num_gens);
-            for _ in 0..num_gens {
-                outputs.push(FpVector::from_bytes(p, fx_dimension, &mut cursor).unwrap());
-            }
             return StepPrep::Done(f_cur.add_generators_from_rows_ooo(input.t(), outputs));
         }
 
@@ -443,11 +449,7 @@ where
     /// Write the chain map's value at `input` to the save store, if there is one to write to.
     fn save_chain_map(&self, input: Bidegree, outputs: &[FpVector]) {
         if let Some(store) = self.save_dir.store() {
-            let mut buf = Vec::new();
-            for row in outputs {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store.write(SaveKind::ChainMap, input, &buf).unwrap();
+            store.write_map_values(input, outputs).unwrap();
         }
     }
 }
@@ -518,6 +520,7 @@ where
         class: &[u32],
     ) -> Self {
         let result = Self::new(name, source, target, shift);
+        result.set_provenance(&Provenance::Class(class.to_vec()));
 
         let num_gens = result
             .source
@@ -604,6 +607,7 @@ where
         );
 
         let hom = Self::new(name, source, target, shift);
+        hom.set_provenance(&Provenance::ModuleHom);
 
         source_module.compute_basis(max_degree);
         target_module.compute_basis(shift.t() + max_degree);

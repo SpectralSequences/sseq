@@ -49,19 +49,26 @@ fn test_wrong_algebra() {
     construct_standard::<false, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
 }
 
-/// Resolving one module and then reusing the same save dir for a *different* module over the same
-/// algebra must fail loudly via the recorded module-spec check, rather than silently loading the
-/// first module's cached differentials for the second.
+/// One save holds several complexes: resolving a different module into the same save keeps each
+/// module's data apart, and each reloads its own.
 #[test]
-#[should_panic(expected = "different complex")]
-fn test_wrong_complex() {
+fn test_two_complexes_share_a_save() {
     let tempdir = tempfile::TempDir::new().unwrap();
-    let resolution1 =
-        construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
-    resolution1.compute_through_bidegree(Bidegree::s_t(2, 2));
+    let max = Bidegree::n_s(8, 4);
+    let resolve = |spec: &str| {
+        let resolution =
+            construct_standard::<false, _, _>(spec, Some(tempdir.path().into())).unwrap();
+        resolution.compute_through_stem(max);
+        resolution.graded_dimension_string()
+    };
 
+    let sphere = resolve("S_2");
     // Same Steenrod algebra at p = 2, but a different module (the mod-2 Moore complex).
-    construct_standard::<false, _, _>("C2", Some(tempdir.path().into())).unwrap();
+    let moore = resolve("C2");
+    assert_ne!(sphere, moore);
+
+    assert_eq!(resolve("S_2"), sphere);
+    assert_eq!(resolve("C2"), moore);
 }
 
 #[test]
@@ -165,43 +172,27 @@ fn test_load_secondary() {
 }
 
 #[test]
-fn test_zarr_store_exists() {
+fn test_save_is_one_database() {
     let tempdir = tempfile::TempDir::new().unwrap();
 
     let mut resolution =
         construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
-    // Naming the resolution records a human-readable label on the store, mirroring how the CLI
+    // Naming the resolution records a human-readable label on its complex, mirroring how the CLI
     // labels its resolutions.
     resolution.set_name("S_2".into());
     resolution.compute_through_bidegree(Bidegree::s_t(3, 3));
 
-    // Verify data was stored in zarr format
-    let store_path = tempdir.path();
-    assert!(
-        store_path.join("zarr.json").exists(),
-        "zarr root group missing"
-    );
-    assert!(
-        store_path.join("differential/zarr.json").exists(),
-        "shard-tier differential array missing"
-    );
-
-    // The store is self-describing: the module spec (the identity gate + reconstruction source)
-    // and the human-readable label are both recorded on the root group, alongside the algebra
-    // binding.
-    let root_meta = std::fs::read_to_string(store_path.join("zarr.json")).unwrap();
-    assert!(
-        root_meta.contains("module_spec"),
-        "root group should record the module spec; got: {root_meta}"
-    );
-    assert!(
-        root_meta.contains("complex_name") && root_meta.contains("S_2"),
-        "root group should record the complex name; got: {root_meta}"
-    );
-    assert!(
-        root_meta.contains("algebra_magic"),
-        "recording the spec must not drop the algebra binding; got: {root_meta}"
-    );
+    // A save directory holds one database, which is self-describing: it records the module spec
+    // (the identity, and what the complex is rebuilt from), the label and the algebra.
+    assert!(tempdir.path().join("save.db").exists());
+    let complexes = ext::save::list_complexes(tempdir.path()).unwrap();
+    let [complex] = &complexes[..] else {
+        panic!("expected one complex, found {complexes:?}");
+    };
+    assert_eq!(complex.kind, "standard");
+    assert_eq!(complex.name.as_deref(), Some("S_2"));
+    assert_eq!(complex.algebra_prefix, "milnor");
+    assert!(!complex.spec.is_null());
 }
 
 /// A save created through `construct` is self-describing: `construct_from_save` can rebuild the
