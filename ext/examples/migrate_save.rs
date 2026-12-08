@@ -2,12 +2,14 @@
 //!
 //! ```text
 //! cargo run --release --features zarr-migrate --example migrate_save -- \
-//!     <zarr_dir> <save.db> [--keep-qi]
+//!     <zarr_dir> <save.db> [--keep-qi] [--max-stem N] [--check]
 //! ```
 //!
 //! The resolution, its kernels and secondary lifts, and every map under `products/` and
 //! `homotopies/` are converted. Standard resolutions keep their quasi-inverses, which lifting needs;
 //! Nassau quasi-inverses are recomputed on demand and are only converted with `--keep-qi`.
+//! `--max-stem` drops everything above a stem. `--check` then reads every converted row back through
+//! the store, as a reloading resolution does, and compares it with the zarr data.
 //!
 //! The zarr layout did not record the dimensions of map values, nor the shift or target of a map,
 //! so these are reconstructed on the assumption that every map is a self-map of the resolution
@@ -16,9 +18,6 @@
 //! vectors of those dimensions is skipped and reported, never written wrong. Homotopies need the
 //! shifts of both maps, so a homotopy between maps that were skipped is skipped too, as are
 //! secondary lifts of homotopies.
-//!
-//! The converter checks every row it writes against the zarr data, and finishes with SQLite's
-//! foreign key and integrity checks.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -39,6 +38,23 @@ use ext::{
 use fp::{prime::ValidPrime, vector::FpVector};
 use serde::Deserialize;
 use sseq::coordinates::{Bidegree, BidegreeGenerator};
+
+const USAGE: &str = "usage: migrate_save <zarr_dir> <save.db> [--keep-qi] [--max-stem N] [--check]";
+
+/// The top-level arrays and groups the converter knows.
+const KNOWN: &[&str] = &[
+    "zarr.json",
+    "differential",
+    "nassau_differential",
+    "kernel",
+    "augmentation_qi",
+    "qi",
+    "secondary_composite",
+    "secondary_intermediate",
+    "secondary_homotopy",
+    "products",
+    "homotopies",
+];
 
 /// The standard resolution's differential payload, as the zarr layout stored it.
 #[derive(Deserialize)]
@@ -83,38 +99,82 @@ impl Dims {
 
     /// Split concatenated `FpVector::to_bytes` vectors of length `dim`, checking nothing is left.
     fn split(&self, data: &[u8], count: usize, dim: usize) -> anyhow::Result<Vec<FpVector>> {
-        let mut cursor = data;
-        let vectors = (0..count)
-            .map(|_| FpVector::from_bytes(self.p, dim, &mut cursor))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        anyhow::ensure!(
-            cursor.is_empty(),
-            "{} bytes left after {count} vectors of length {dim}",
-            cursor.len()
-        );
-        Ok(vectors)
+        split(self.p, data, count, dim)
     }
 }
 
+/// Split concatenated `FpVector::to_bytes` vectors of length `dim`, checking nothing is left.
+fn split(p: ValidPrime, data: &[u8], count: usize, dim: usize) -> anyhow::Result<Vec<FpVector>> {
+    let mut cursor = data;
+    let vectors = (0..count)
+        .map(|_| FpVector::from_bytes(p, dim, &mut cursor))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    anyhow::ensure!(
+        cursor.is_empty(),
+        "{} bytes left after {count} vectors of length {dim}",
+        cursor.len()
+    );
+    Ok(vectors)
+}
+
+/// What a pass over the zarr data does with each row, and what it has seen.
 #[derive(Default)]
-struct Report {
-    steps: usize,
-    kernels: usize,
-    quasi_inverses: usize,
-    secondary: usize,
-    maps: usize,
-    map_rows: usize,
-    homotopies: usize,
+struct Pass {
+    /// Compare each row with the store instead of writing it.
+    check: bool,
+    /// Rows above this stem are dropped.
+    max_stem: i32,
+    rows: BTreeMap<&'static str, usize>,
+    mismatches: Vec<String>,
     skipped: Vec<String>,
+}
+
+impl Pass {
+    fn count(&mut self, what: &'static str, n: usize) {
+        *self.rows.entry(what).or_default() += n;
+    }
+
+    /// Record whether the stored row equals the zarr row.
+    fn compare<T: PartialEq>(&mut self, what: &str, b: impl std::fmt::Display, stored: T, zarr: T) {
+        if stored != zarr {
+            self.mismatches.push(format!("{what} at {b}"));
+        }
+    }
+
+    /// Call `f` on every row of `kind` in `zarr` within the stem bound.
+    fn scan(
+        &self,
+        zarr: &ZarrSaveStore,
+        kind: SaveKind,
+        mut f: impl FnMut(&[i32], Vec<u8>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        zarr.scan(kind, self.max_stem, |c, data| {
+            if c[0] <= self.max_stem {
+                f(c, data)
+            } else {
+                Ok(())
+            }
+        })
+    }
 }
 
 fn main() -> anyhow::Result<()> {
     ext::utils::init_logging()?;
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let keep_qi = args.iter().any(|a| a == "--keep-qi");
-    let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
-    let [src, dst] = paths[..] else {
-        anyhow::bail!("usage: migrate_save <zarr_dir> <save.db> [--keep-qi]");
+    let mut args = std::env::args().skip(1);
+    let (mut keep_qi, mut check, mut max_stem, mut paths) = (false, false, i32::MAX, vec![]);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--keep-qi" => keep_qi = true,
+            "--check" => check = true,
+            "--max-stem" => {
+                max_stem = args.next().context(USAGE)?.parse().context(USAGE)?;
+            }
+            a if a.starts_with("--") => anyhow::bail!(USAGE),
+            _ => paths.push(arg),
+        }
+    }
+    let [src, dst] = &paths[..] else {
+        anyhow::bail!(USAGE);
     };
     let src = PathBuf::from(src);
     anyhow::ensure!(src.join("zarr.json").exists(), "{src:?} is not a zarr save");
@@ -155,66 +215,127 @@ fn main() -> anyhow::Result<()> {
         store.set_complex_name(name)?;
     }
 
-    let mut report = Report::default();
-    let p = ValidPrime::new(prime);
-    let mut gens = HashMap::new();
-    convert_steps(&zarr, &store, kind, p, &mut gens, &mut report)?;
-    let dims = spec
-        .as_ref()
-        .map(|spec| dims(spec, &prefix, p, gens))
-        .transpose()?;
+    let mut unknown = vec![];
+    for entry in std::fs::read_dir(&src)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if !KNOWN.contains(&name.as_str()) {
+            unknown.push(format!("{name} (not a kind this converter knows)"));
+        }
+    }
 
-    zarr.scan(SaveKind::Kernel, |c, data| {
-        report.kernels += 1;
-        store.write_kernel(Bidegree::n_s(c[0], c[1]), data)
+    let p = ValidPrime::new(prime);
+    let passes: &[bool] = if check { &[false, true] } else { &[false] };
+    let mut failed = false;
+    for &check in passes {
+        let mut pass = Pass {
+            check,
+            max_stem,
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        run(
+            &zarr,
+            &store,
+            kind,
+            p,
+            spec.as_ref(),
+            &prefix,
+            keep_qi,
+            &mut pass,
+        )?;
+        if check {
+            println!(
+                "Checked {:?} against {src:?} in {:.0?}: {:?}",
+                store.path(),
+                start.elapsed(),
+                pass.rows
+            );
+            if !pass.mismatches.is_empty() {
+                failed = true;
+                println!("{} MISMATCHES:", pass.mismatches.len());
+                for m in pass.mismatches.iter().take(50) {
+                    println!("  {m}");
+                }
+            }
+        } else {
+            store.verify()?;
+            println!(
+                "Converted {src:?} into {:?} in {:.0?}: {:?}",
+                store.path(),
+                start.elapsed(),
+                pass.rows
+            );
+            pass.skipped.append(&mut unknown);
+            if !pass.skipped.is_empty() {
+                failed = true;
+                println!("Skipped {}:", pass.skipped.len());
+                for s in &pass.skipped {
+                    println!("  {s}");
+                }
+            }
+        }
+    }
+    if failed {
+        std::process::exit(2);
+    }
+    Ok(())
+}
+
+/// One pass over everything in the zarr save.
+#[allow(clippy::too_many_arguments)]
+fn run(
+    zarr: &ZarrSaveStore,
+    store: &SaveStore,
+    kind: ComplexKind,
+    p: ValidPrime,
+    spec: Option<&serde_json::Value>,
+    prefix: &str,
+    keep_qi: bool,
+    pass: &mut Pass,
+) -> anyhow::Result<()> {
+    let mut gens = HashMap::new();
+    steps(zarr, store, kind, p, &mut gens, pass)?;
+    let dims = spec.map(|spec| dims(spec, prefix, p, gens)).transpose()?;
+
+    let (check, mut kernels, mut mismatches) = (pass.check, 0, vec![]);
+    pass.scan(zarr, SaveKind::Kernel, |c, data| {
+        let b = Bidegree::n_s(c[0], c[1]);
+        kernels += 1;
+        if !check {
+            return store.write_kernel(b, data);
+        }
+        if store.kernel(b)?.as_deref() != Some(&data[..]) {
+            mismatches.push(format!("kernel at {b}"));
+        }
+        Ok(())
     })?;
-    convert_quasi_inverses(&zarr, &store, kind, p, keep_qi, &mut report)?;
+    pass.count("kernels", kernels);
+    pass.mismatches.extend(mismatches);
+    quasi_inverses(zarr, store, kind, p, keep_qi, pass)?;
     // A secondary resolution lifts with shift `(2, 0)` into the resolution itself.
-    convert_secondary(
-        &zarr,
-        &store,
+    secondary(
+        zarr,
+        store,
         dims.as_ref(),
         Bidegree::s_t(2, 0),
         "the resolution",
-        &mut report,
+        pass,
     )?;
 
     let mut shifts = HashMap::new();
-    for name in subgroups(&src.join("products"))? {
-        match convert_map(&zarr, &store, dims.as_ref(), &name, &mut report) {
+    for name in subgroups(&zarr.group_fs_path().join("products"))? {
+        match map(zarr, store, dims.as_ref(), &name, pass) {
             Ok(Some(shift)) => {
                 shifts.insert(name, shift);
             }
             Ok(None) => {}
-            Err(e) => report.skipped.push(format!("map {name}: {e:#}")),
+            Err(e) => pass.skipped.push(format!("map {name}: {e:#}")),
         }
     }
-    for name in subgroups(&src.join("homotopies"))? {
-        if let Err(e) = convert_homotopy(&zarr, &store, dims.as_ref(), &name, &shifts, &mut report)
-        {
-            report.skipped.push(format!("homotopy {name}: {e:#}"));
+    for name in subgroups(&zarr.group_fs_path().join("homotopies"))? {
+        if let Err(e) = homotopy(zarr, store, dims.as_ref(), &name, &shifts, pass) {
+            pass.skipped.push(format!("homotopy {name}: {e:#}"));
         }
-    }
-
-    store.verify()?;
-    println!(
-        "Converted {src:?} into {:?}: {} steps, {} kernels, {} quasi-inverses, {} secondary rows, \
-         {} maps ({} bidegrees), {} homotopies",
-        store.path(),
-        report.steps,
-        report.kernels,
-        report.quasi_inverses,
-        report.secondary,
-        report.maps,
-        report.map_rows,
-        report.homotopies,
-    );
-    if !report.skipped.is_empty() {
-        println!("Skipped {}:", report.skipped.len());
-        for s in &report.skipped {
-            println!("  {s}");
-        }
-        std::process::exit(2);
     }
     Ok(())
 }
@@ -260,16 +381,35 @@ fn dims(
     })
 }
 
-fn convert_steps(
+fn steps(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
     kind: ComplexKind,
     p: ValidPrime,
     gens: &mut HashMap<(i32, i32), usize>,
-    report: &mut Report,
+    pass: &mut Pass,
 ) -> anyhow::Result<()> {
+    let mut mismatches = vec![];
+    let check = pass.check;
+    let mut steps = 0;
+    let mut step = |b: Bidegree, write: StepWrite, augmented: bool| -> anyhow::Result<()> {
+        gens.insert((b.s(), b.t()), write.differentials.len());
+        steps += 1;
+        if !check {
+            return store.write_step(b, write);
+        }
+        let stored = store.step(b, augmented)?;
+        let same = stored.is_some_and(|s| {
+            s.differentials == write.differentials
+                && (!augmented || Some(&s.augmentations) == write.augmentations.as_ref())
+        });
+        if !same {
+            mismatches.push(format!("step at {b}"));
+        }
+        Ok(())
+    };
     match kind {
-        ComplexKind::Standard => zarr.scan(SaveKind::Differential, |c, data| {
+        ComplexKind::Standard => pass.scan(zarr, SaveKind::Differential, |c, data| {
             let b = Bidegree::n_s(c[0], c[1]);
             let payload: DifferentialPayload = bitcode::deserialize(&data)
                 .with_context(|| format!("malformed differential at {b}"))?;
@@ -278,139 +418,182 @@ fn convert_steps(
                     && payload.chain_maps.len() == payload.num_gens,
                 "differential at {b} has the wrong number of rows"
             );
-            gens.insert((b.s(), b.t()), payload.num_gens);
-            report.steps += 1;
-            store.write_step(
+            step(
                 b,
                 StepWrite {
                     differentials: payload.differentials,
                     augmentations: Some(payload.chain_maps),
                     ..Default::default()
                 },
+                true,
             )
-        }),
-        ComplexKind::Nassau => zarr.scan(SaveKind::NassauDifferential, |c, data| {
+        })?,
+        ComplexKind::Nassau => pass.scan(zarr, SaveKind::NassauDifferential, |c, data| {
             let b = Bidegree::n_s(c[0], c[1]);
-            let header = |i: usize| u64::from_le_bytes(data[8 * i..8 * i + 8].try_into().unwrap());
             anyhow::ensure!(data.len() >= 16, "differential at {b} lacks its header");
+            let header = |i: usize| u64::from_le_bytes(data[8 * i..8 * i + 8].try_into().unwrap());
             let (num_gens, dim) = (header(0) as usize, header(1) as usize);
-            let mut cursor = &data[16..];
-            let differentials = (0..num_gens)
-                .map(|_| FpVector::from_bytes(p, dim, &mut cursor))
-                .collect::<std::io::Result<Vec<_>>>()
-                .with_context(|| format!("truncated differential at {b}"))?;
-            anyhow::ensure!(
-                cursor.is_empty(),
-                "trailing bytes in the differential at {b}"
-            );
-            gens.insert((b.s(), b.t()), num_gens);
-            report.steps += 1;
-            store.write_step(
+            let differentials = split(p, &data[16..], num_gens, dim)
+                .with_context(|| format!("differential at {b}"))?;
+            step(
                 b,
                 StepWrite {
                     differentials,
                     ..Default::default()
                 },
+                false,
             )
-        }),
+        })?,
     }
+    pass.count("steps", steps);
+    pass.mismatches.extend(mismatches);
+    Ok(())
 }
 
-fn convert_quasi_inverses(
+fn quasi_inverses(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
     kind: ComplexKind,
     p: ValidPrime,
     keep_qi: bool,
-    report: &mut Report,
+    pass: &mut Pass,
 ) -> anyhow::Result<()> {
-    zarr.scan(SaveKind::AugmentationQi, |c, data| {
-        report.quasi_inverses += 1;
-        store.write_quasi_inverse(QiKind::Augmentation, Bidegree::n_s(c[0], c[1]), data)
+    let check = pass.check;
+    let mut mismatches = vec![];
+    let mut count = 0;
+    let (mut nassau_count, mut nassau_missing) = (0, vec![]);
+    let mut put = |qi: QiKind, b: Bidegree, data: Vec<u8>| -> anyhow::Result<()> {
+        count += 1;
+        if !check {
+            return store.write_quasi_inverse(qi, b, data);
+        }
+        if store.quasi_inverse(qi, b)?.as_deref() != Some(&data[..]) {
+            mismatches.push(format!("{qi:?} quasi-inverse at {b}"));
+        }
+        Ok(())
+    };
+    pass.scan(zarr, SaveKind::AugmentationQi, |c, data| {
+        put(QiKind::Augmentation, Bidegree::n_s(c[0], c[1]), data)
     })?;
-    if kind == ComplexKind::Nassau && !keep_qi {
-        return Ok(());
-    }
-    for b in zarr.qi_bidegrees()? {
-        if kind == ComplexKind::Standard {
-            if let Some(reader) = zarr.stream_res_qi(b, p)? {
-                let qi = reader.into_quasi_inverse()?;
-                store.write_quasi_inverse(QiKind::Res, b, bitcode::serialize(&qi)?)?;
-                report.quasi_inverses += 1;
+    if kind == ComplexKind::Standard || keep_qi {
+        for b in zarr.qi_bidegrees()? {
+            if b.n() > pass.max_stem {
+                continue;
             }
-        } else if let Some(reader) = zarr.nassau_qi_reader(b)? {
-            let mut w = store.nassau_qi_writer(
-                b,
-                reader.target_dim(),
-                reader.zero_mask_dim(),
-                reader.subalgebra_profile(),
-            )?;
-            for command in reader {
-                match command? {
-                    NassauCommand::Signature(sig) => w.write_signature(&sig)?,
-                    NassauCommand::Fix => w.write_fix()?,
-                    NassauCommand::Pivot {
-                        col,
-                        lift_bytes,
-                        image_bytes,
-                    } => w.write_pivot_bytes(col, &lift_bytes, &image_bytes)?,
+            if kind == ComplexKind::Standard {
+                if let Some(reader) = zarr.stream_res_qi(b, p)? {
+                    let qi = reader.into_quasi_inverse()?;
+                    put(QiKind::Res, b, bitcode::serialize(&qi)?)?;
                 }
+            } else if let Some(reader) = zarr.nassau_qi_reader(b)? {
+                let mut w = store.nassau_qi_writer(
+                    b,
+                    reader.target_dim(),
+                    reader.zero_mask_dim(),
+                    reader.subalgebra_profile(),
+                )?;
+                for command in reader {
+                    match command? {
+                        NassauCommand::Signature(sig) => w.write_signature(&sig)?,
+                        NassauCommand::Fix => w.write_fix()?,
+                        NassauCommand::Pivot {
+                            col,
+                            lift_bytes,
+                            image_bytes,
+                        } => w.write_pivot_bytes(col, &lift_bytes, &image_bytes)?,
+                    }
+                }
+                // A Nassau quasi-inverse is re-encoded, so the check compares presence only.
+                if check {
+                    if store.quasi_inverse(QiKind::Nassau, b)?.is_none() {
+                        nassau_missing.push(format!("missing Nassau quasi-inverse at {b}"));
+                    }
+                } else {
+                    w.finish()?;
+                }
+                nassau_count += 1;
             }
-            w.finish()?;
-            report.quasi_inverses += 1;
         }
     }
+    mismatches.extend(nassau_missing);
+    pass.count("quasi_inverses", count + nassau_count);
+    pass.mismatches.extend(mismatches);
     Ok(())
 }
 
 /// Convert the secondary lift stored in `zarr` (the resolution's, or a map's subgroup) into
 /// `store`. The homotopies were stored without their lengths, which are those of the free module
 /// at `b - lift_shift - (0, 1)`.
-fn convert_secondary(
+fn secondary(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
     dims: Option<&Dims>,
     lift_shift: Bidegree,
     what: &str,
-    report: &mut Report,
+    pass: &mut Pass,
 ) -> anyhow::Result<()> {
-    zarr.scan(SaveKind::SecondaryComposite, |c, data| {
-        report.secondary += 1;
-        store.write_secondary_composite(BidegreeGenerator::n_s(c[0], c[1], c[2] as usize), data)
-    })?;
-    zarr.scan(SaveKind::SecondaryIntermediate, |c, data| {
+    let check = pass.check;
+    let mut mismatches = vec![];
+    let mut count = 0;
+    pass.scan(zarr, SaveKind::SecondaryComposite, |c, data| {
         let g = BidegreeGenerator::n_s(c[0], c[1], c[2] as usize);
-        let dim = u64::from_le_bytes(data[..8].try_into()?) as usize;
-        let v = FpVector::from_bytes(store_prime(dims)?, dim, &mut &data[8..])?;
-        report.secondary += 1;
-        store.write_secondary_intermediate(g, &v)
+        count += 1;
+        if !check {
+            return store.write_secondary_composite(g, data);
+        }
+        if store.secondary_composite(g)?.as_deref() != Some(&data[..]) {
+            mismatches.push(format!("secondary composite of {what} at {g}"));
+        }
+        Ok(())
     })?;
-    zarr.scan(SaveKind::SecondaryHomotopy, |c, data| {
+    pass.scan(zarr, SaveKind::SecondaryIntermediate, |c, data| {
+        let g = BidegreeGenerator::n_s(c[0], c[1], c[2] as usize);
+        let dims = dims.context("secondary intermediates need the module spec")?;
+        let dim = u64::from_le_bytes(data[..8].try_into()?) as usize;
+        let v = FpVector::from_bytes(dims.p, dim, &mut &data[8..])?;
+        count += 1;
+        if !check {
+            return store.write_secondary_intermediate(g, &v);
+        }
+        if store.secondary_intermediate(g)? != Some(v) {
+            mismatches.push(format!("secondary intermediate of {what} at {g}"));
+        }
+        Ok(())
+    })?;
+    pass.scan(zarr, SaveKind::SecondaryHomotopy, |c, data| {
         let b = Bidegree::n_s(c[0], c[1]);
         let dims = dims.with_context(|| {
             format!("secondary homotopies of {what} need the module spec to split")
         })?;
         let target = b - lift_shift - Bidegree::s_t(0, 1);
-        let (Some(count), Some(dim)) = (dims.gens_at(b), dims.free(target.s(), target.t())) else {
+        let (Some(n), Some(dim)) = (dims.gens_at(b), dims.free(target.s(), target.t())) else {
             anyhow::bail!("unknown dimensions for the secondary homotopy of {what} at {b}");
         };
         let rows = dims
-            .split(&data, count, dim)
+            .split(&data, n, dim)
             .with_context(|| format!("secondary homotopy of {what} at {b}"))?;
-        report.secondary += rows.len();
-        store.write_secondary_homotopy(b, &rows)
-    })
+        count += rows.len();
+        if !check {
+            return store.write_secondary_homotopy(b, &rows);
+        }
+        if store.secondary_homotopy(b, n, dim)? != Some(rows) {
+            mismatches.push(format!("secondary homotopy of {what} at {b}"));
+        }
+        Ok(())
+    })?;
+    pass.count("secondary", count);
+    pass.mismatches.extend(mismatches);
+    Ok(())
 }
 
-fn store_prime(dims: Option<&Dims>) -> anyhow::Result<ValidPrime> {
-    dims.map(|d| d.p)
-        .context("converting secondary intermediates needs the module spec")
-}
-
-/// Read every chain-map row of a zarr subgroup, keyed by source bidegree.
-fn rows(zarr: &ZarrSaveStore, kind: SaveKind) -> anyhow::Result<BTreeMap<(i32, i32), Vec<u8>>> {
+/// Read every chain-map row of a zarr subgroup, keyed by `(s, n)` of the source.
+fn rows(
+    zarr: &ZarrSaveStore,
+    kind: SaveKind,
+    pass: &Pass,
+) -> anyhow::Result<BTreeMap<(i32, i32), Vec<u8>>> {
     let mut out = BTreeMap::new();
-    zarr.scan(kind, |c, data| {
+    pass.scan(zarr, kind, |c, data| {
         out.insert((c[1], c[0]), data);
         Ok(())
     })?;
@@ -440,17 +623,40 @@ fn split_rows(
         .collect()
 }
 
+/// Write the values of a map, or compare them with the stored ones.
+fn put_values(
+    map: &SaveStore,
+    dims: &Dims,
+    values: &[(Bidegree, Vec<FpVector>)],
+    target_of: impl Fn(Bidegree) -> Bidegree,
+    what: &str,
+    pass: &mut Pass,
+) -> anyhow::Result<()> {
+    for (b, v) in values {
+        if pass.check {
+            let target = target_of(*b);
+            let dim = dims.free(target.s(), target.t()).unwrap();
+            let stored = map.map_values(*b, v.len(), dim)?;
+            pass.compare(what, b, stored.as_ref(), Some(v));
+        } else {
+            map.write_map_values(*b, v)?;
+        }
+    }
+    pass.count("map_rows", values.len());
+    Ok(())
+}
+
 /// Convert the map `products/{name}`, returning its inferred shift.
-fn convert_map(
+fn map(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
     dims: Option<&Dims>,
     name: &str,
-    report: &mut Report,
+    pass: &mut Pass,
 ) -> anyhow::Result<Option<Bidegree>> {
     let dims = dims.context("maps need the module spec to split their rows")?;
     let sub = zarr.subgroup(&format!("products/{name}"))?;
-    let rows = rows(&sub, SaveKind::ChainMap)?;
+    let rows = rows(&sub, SaveKind::ChainMap, pass)?;
     let Some(&(s, n)) = rows.keys().next() else {
         return Ok(None);
     };
@@ -463,30 +669,27 @@ fn convert_map(
     let values = split_rows(dims, &rows, |b| b - shift)?;
 
     let map = store.map(name, Some(store), shift)?;
-    for (b, v) in &values {
-        map.write_map_values(*b, v)?;
-    }
-    convert_secondary(
+    put_values(&map, dims, &values, |b| b - shift, name, pass)?;
+    secondary(
         &sub,
         &map,
         Some(dims),
         shift + Bidegree::s_t(1, 0),
         name,
-        report,
+        pass,
     )?;
-    report.maps += 1;
-    report.map_rows += values.len();
+    pass.count("maps", 1);
     Ok(Some(shift))
 }
 
 /// Convert the homotopy `homotopies/{left}__{right}`.
-fn convert_homotopy(
+fn homotopy(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
     dims: Option<&Dims>,
     name: &str,
     shifts: &HashMap<String, Bidegree>,
-    report: &mut Report,
+    pass: &mut Pass,
 ) -> anyhow::Result<()> {
     let dims = dims.context("homotopies need the module spec to split their rows")?;
     let (left, right) = name
@@ -497,20 +700,15 @@ fn convert_homotopy(
     };
     let sub = zarr.subgroup(&format!("homotopies/{name}"))?;
     let shift = l + r;
-    let values = split_rows(dims, &rows(&sub, SaveKind::ChainHomotopy)?, |b| {
-        b + Bidegree::s_t(1, 0) - shift
-    })?;
+    let target_of = |b: Bidegree| b + Bidegree::s_t(1, 0) - shift;
+    let values = split_rows(dims, &rows(&sub, SaveKind::ChainHomotopy, pass)?, target_of)?;
     let has_secondary = [
         SaveKind::SecondaryComposite,
         SaveKind::SecondaryIntermediate,
         SaveKind::SecondaryHomotopy,
     ]
     .iter()
-    .any(|k| {
-        sub.path()
-            .join(format!("homotopies/{name}/{}", k.name()))
-            .exists()
-    });
+    .any(|k| sub.group_fs_path().join(k.name()).exists());
     anyhow::ensure!(
         !has_secondary,
         "converting secondary lifts of homotopies is not supported"
@@ -519,9 +717,7 @@ fn convert_homotopy(
     let left = store.map(left, Some(store), l)?;
     let right = store.map(right, Some(store), r)?;
     let h = store.homotopy(name, Some(&left), Some(&right), shift)?;
-    for (b, v) in &values {
-        h.write_map_values(*b, v)?;
-    }
-    report.homotopies += 1;
+    put_values(&h, dims, &values, target_of, name, pass)?;
+    pass.count("homotopies", 1);
     Ok(())
 }

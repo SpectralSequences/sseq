@@ -541,10 +541,11 @@ impl ZarrSaveStore {
     }
 
     /// Call `f` on every stored element of the shard-tier array `kind`, with its `(n, s[, idx])`
-    /// coordinates, reading one shard at a time.
+    /// coordinates, reading one shard at a time and skipping shards that start above `max_n`.
     pub fn scan(
         &self,
         kind: SaveKind,
+        max_n: i32,
         mut f: impl FnMut(&[i32], Vec<u8>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let Some(arr) = self.shard_array(kind, false)? else {
@@ -560,6 +561,7 @@ impl ZarrSaveStore {
         if root.exists() {
             collect_chunks(&root, shard.len(), &mut Vec::new(), &mut chunks)?;
         }
+        chunks.retain(|c| (c[0] * SHARD_N) as i64 + N_MIN as i64 <= max_n as i64);
         chunks.sort();
         for chunk in chunks {
             let elements: Vec<Vec<u8>> = arr.retrieve_chunk(&chunk).map_err(zarr_err)?;
@@ -610,7 +612,7 @@ impl ZarrSaveStore {
     /// Filesystem path corresponding to this store's group prefix.
     ///
     /// Returns `self.path` for the root store.
-    fn group_fs_path(&self) -> PathBuf {
+    pub fn group_fs_path(&self) -> PathBuf {
         if self.group.is_empty() {
             self.path.clone()
         } else {
