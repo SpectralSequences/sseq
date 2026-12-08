@@ -41,8 +41,6 @@ tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 [target.'cfg(any(windows, unix))'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
 zstd = "0.13.3"
-# Read-only access to legacy zarr saves, for the `migrate_save` example.
-zarrs = { version = "0.23", default-features = false, features = ["filesystem", "sharding", "crc32c", "zstd"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 ctrlc = { version = "3", features = ["termination"] }
@@ -67,8 +65,6 @@ concurrent = [
 ]
 odd-primes = ["fp/odd-primes", "algebra/odd-primes", "sseq/odd-primes"]
 logging = []
-# Read legacy zarr saves; needed only by the `migrate_save` converter.
-zarr-migrate = ["dep:zarrs"]
 nassau = []
 # Dispatch large p=2 matrix products to the Hopper GPU backend via `fp`.
 gpu = ["fp/gpu"]
@@ -99,7 +95,3 @@ harness = false
 [[bench]]
 name = "load_resolution"
 harness = false
-
-[[example]]
-name = "migrate_save"
-required-features = ["zarr-migrate"]

@@ -99,8 +99,7 @@
 //!
 //! A job holds its save's file exclusively while it runs. To let several jobs, on any machines that
 //! see the save, write to it at once, run the [save_server](../save_server/index.html) example on
-//! it first: jobs that open the save then find the server and send their writes through it. Saves
-//! in the legacy zarr layout are converted with [migrate_save](../migrate_save/index.html).
+//! it first: jobs that open the save then find the server and send their writes through it.
 //!
 //! # List of examples
 //! Click on the individual examples for further information.
@@ -117,7 +116,6 @@
 //! | [massey](../massey/index.html) | Compute Massey products. |
 //! | [num_gens](../num_gens/index.html) | Compute the dimension of Ext in each bidegree. |
 //! | [resolution_size](../resolution_size/index.html) | Compute the size of the minimal resolution in each bidegree |
-//! | [migrate_save](../migrate_save/index.html) | Convert a legacy zarr save into a SQLite save (needs the `zarr-migrate` feature). |
 //! | [resolve](../resolve/index.html) | Resolve a module to a fixed $(s, t)$ and potentially save the resolution. |
 //! | [resolve_through_stem](../resolve_through_stem/index.html) | Resolve a module to a fixed $(s, n)$ and potentially save the resolution. |
 //! | [save_bruner](../save_bruner/index.html) | Save the resolution in the format used by Bruner's [ext](http://www.rrb.wayne.edu/papers/index.html). |
@@ -147,8 +145,6 @@
 //!   feature offers significant improvements at the prime 2.
 //! - `concurrent`: Use multiple threads for computations. The number of threads used can be
 //!   configured via the `RAYON_NUM_THREADS` environment variable.
-//! - `zarr-migrate`: Build the reader for legacy zarr saves, which the `migrate_save` example uses
-//!   to convert them.
 //! - `cache-multiplication`: Precompute and cache the multiplication table under the Milnor basis.
 //!   This is only feasible when using a small, finite subalgebra, e.g. when working with
 //!   $\mathrm{tmf}$ modules.

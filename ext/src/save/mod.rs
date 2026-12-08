@@ -13,8 +13,6 @@ pub mod remote;
 mod rows;
 #[cfg(any(unix, windows))]
 mod schema;
-#[cfg(all(feature = "zarr-migrate", any(unix, windows)))]
-pub mod zarr;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -92,9 +90,8 @@ fn db_path(path: &Path) -> anyhow::Result<PathBuf> {
     let file = if path.is_dir() {
         anyhow::ensure!(
             !path.join("zarr.json").exists(),
-            "{path:?} is a zarr save, which this build cannot read. Convert it with `cargo run \
-             --release --features zarr-migrate --example migrate_save -- {} <save.db>`",
-            path.display()
+            "{path:?} is a save in the legacy zarr layout, which this build cannot read. Convert \
+             it with the `migrate_save` example on the `sqlite-save-migrate` branch"
         );
         path.join("save.db")
     } else if path.exists() || path.extension().is_some_and(|e| e == "db") {
@@ -695,17 +692,6 @@ impl SaveStore {
     pub fn quasi_inverse(&self, kind: QiKind, b: Bidegree) -> anyhow::Result<Option<Arc<[u8]>>> {
         let key = Self::key(Tab::Qi(kind), self.complex()?.id, 0, b.n(), b.s(), -1);
         Ok(self.get_one(key)?.map(|c| c.data))
-    }
-
-    /// Queue a `bitcode` quasi-inverse of `kind` at `b`, outside a resolution step.
-    pub fn write_quasi_inverse(
-        &self,
-        kind: QiKind,
-        b: Bidegree,
-        data: Vec<u8>,
-    ) -> anyhow::Result<()> {
-        let key = Self::key(Tab::Qi(kind), self.complex()?.id, 0, b.n(), b.s(), -1);
-        self.write_rows(vec![], vec![(key, blob_cell(data))], vec![])
     }
 
     /// Start writing the Nassau quasi-inverse at `b`.
