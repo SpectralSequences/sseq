@@ -390,7 +390,7 @@ static SAVE_QI: LazyLock<bool> = LazyLock::new(|| std::env::var_os("EXT_NASSAU_S
 static RECOMPUTE_QI: LazyLock<bool> =
     LazyLock::new(|| std::env::var_os("EXT_NASSAU_RECOMPUTE_QI").is_some());
 
-/// Destination of the commands of a quasi-inverse: the zarr [`NassauQiWriter`] during resolution,
+/// Destination of the commands of a quasi-inverse: the save's [`NassauQiWriter`] during resolution,
 /// or an in-memory queue when [`RecomputeReader`] regenerates a quasi-inverse on demand.
 trait QiSink {
     /// Start the block of `signature`, encoded by [`Subalgebra::signature_to_store`].
@@ -492,8 +492,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     }
 
     pub fn set_name(&mut self, name: String) {
-        // Record the label in the save store (if any) so the on-disk `zarr.json` is
-        // self-describing. Best-effort and purely informational — the module spec written by
+        // Record the label in the save store (if any) so that the save is self-describing. Best-effort and purely informational — the module spec written by
         // `bind_module_spec` is what actually guards loading.
         if !name.is_empty()
             && let Some(store) = self.save_dir.store()
@@ -1232,7 +1231,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     ///
     /// Reads the quasi-inverse at `b` from the save store when the store holds it, and otherwise
     /// regenerates it with a [`RecomputeReader`], so a quasi-inverse is always available. The errors
-    /// are those of the structured zarr reader and `FpVector::update_from_bytes`.
+    /// are those of the save store and `FpVector::update_from_bytes`.
     fn apply_quasi_inverse_fallible<T, S>(
         &self,
         results: &mut [T],

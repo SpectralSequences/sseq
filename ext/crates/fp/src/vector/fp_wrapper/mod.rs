@@ -244,7 +244,7 @@ impl_try_into!();
 
 // `FpVector`'s serde format routes through `FqVector<Fp<ValidPrime>>`, giving a uniform
 // representation across all primes: the prime is encoded in the data, so round-tripping works
-// without out-of-band context. This is what the zarr save system relies on.
+// without out-of-band context. The `ext` save relies on this for the quasi-inverses it stores.
 //
 // Callers whose wire format must stay a flat `Vec<u32>` (e.g. the sseq_gui web frontend, which
 // reads vectors as plain JS arrays) should declare their fields as `Vec<u32>` and convert at the
