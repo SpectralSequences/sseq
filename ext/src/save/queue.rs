@@ -1,7 +1,7 @@
 //! Batches writes into periodic transactions, and lets reads see writes not yet committed.
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     sync::{Arc, Condvar, Mutex},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -44,7 +44,7 @@ struct State {
     groups: Vec<Group>,
     bytes: usize,
     /// The latest pending change to each row, tagged with the sequence number of its group.
-    overlay: HashMap<Key, (u64, Pending)>,
+    overlay: BTreeMap<Key, (u64, Pending)>,
     next_seq: u64,
     /// Every group with a smaller sequence number is committed.
     committed: u64,
@@ -137,19 +137,21 @@ impl WriteQueue {
 
     /// The pending changes to the rows of `key`'s bidegree, by `idx`.
     ///
-    /// Scans the whole overlay, which stays small because it is drained at every commit.
+    /// The overlay can hold a whole commit's worth of rows, so this is a range lookup rather
+    /// than a scan.
     pub fn pending_bidegree(&self, key: &Key) -> Vec<(i32, Pending)> {
         let state = self.shared.state.lock().unwrap();
+        let lo = Key {
+            idx: i32::MIN,
+            ..*key
+        };
+        let hi = Key {
+            idx: i32::MAX,
+            ..*key
+        };
         state
             .overlay
-            .iter()
-            .filter(|(k, _)| {
-                k.tab == key.tab
-                    && k.owner == key.owner
-                    && k.sub == key.sub
-                    && k.n == key.n
-                    && k.s == key.s
-            })
+            .range(lo..=hi)
             .map(|(k, (_, p))| (k.idx, p.clone()))
             .collect()
     }

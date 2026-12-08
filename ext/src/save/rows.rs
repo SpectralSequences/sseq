@@ -13,7 +13,7 @@ const COMPRESS_MIN: usize = 4096;
 const ZSTD_LEVEL: i32 = 3;
 
 /// Which kind of quasi-inverse a `quasi_inverses` row holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum QiKind {
     /// The quasi-inverse of a standard resolution's differential.
     Res,
@@ -35,7 +35,7 @@ impl QiKind {
 }
 
 /// A table of blob rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Tab {
     /// The `bidegrees` row, whose `Cell::dim` is `num_gens`. It is not a blob table; only the
     /// write overlay uses this, and its SQL is written out where it is used.
@@ -90,8 +90,9 @@ impl Tab {
 /// The address of one blob row.
 ///
 /// `owner` is the complex or map id; `sub` is the map id for the secondary tables and unused
-/// elsewhere. `idx` is `-1` for per-bidegree tables.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// elsewhere. `idx` is `-1` for per-bidegree tables. The field order makes the rows of one
+/// bidegree a contiguous range of keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Key {
     pub tab: Tab,
     pub owner: i64,
