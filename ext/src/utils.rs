@@ -327,13 +327,24 @@ pub fn construct_from_save(save_dir: impl AsRef<Path>) -> anyhow::Result<QueryMo
     let complexes: Vec<_> = crate::save::list_complexes(&save_dir)
         .with_context(|| format!("Failed to open save at {save_dir:?}"))?
         .into_iter()
-        .filter(|c| c.kind == kind && !c.spec.is_null())
+        .filter(|c| !c.spec.is_null())
         .collect();
-    let [complex] = &complexes[..] else {
+    // The module is what names the complex; a resolution of the other kind still records it, and
+    // this build then resolves it afresh beside that one.
+    let ours: Vec<_> = complexes.iter().filter(|c| c.kind == kind).collect();
+    let candidates = if ours.is_empty() {
+        let mut all: Vec<_> = complexes.iter().collect();
+        all.sort_by_cached_key(|c| (c.spec.to_string(), c.algebra_prefix.clone()));
+        all.dedup_by(|a, b| a.spec == b.spec && a.algebra_prefix == b.algebra_prefix);
+        all
+    } else {
+        ours
+    };
+    let [complex] = candidates[..] else {
         anyhow::bail!(
-            "Save at {save_dir:?} holds {} {kind} resolutions with a recorded module spec; \
-             construct_from_save needs exactly one",
-            complexes.len()
+            "Save at {save_dir:?} holds {} modules with a recorded spec ({kind} resolutions \
+             preferred); construct_from_save needs exactly one",
+            candidates.len()
         );
     };
     let config: Config = (complex.spec.clone(), complex.algebra_prefix.as_str()).try_into()?;

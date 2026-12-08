@@ -76,7 +76,9 @@ impl LocalExec {
             rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::DatabaseBusy => {
                 anyhow::anyhow!(
                     "Save database {path:?} is in use by another process. Jobs that share a save \
-                     must connect through save_server."
+                     must go through a save server: run the `save_server` example on it, and \
+                     every job finds it through {:?}.",
+                    super::remote::addr_path(path)
                 )
             }
             e => anyhow::Error::new(e).context(format!("Failed to lock {path:?}")),

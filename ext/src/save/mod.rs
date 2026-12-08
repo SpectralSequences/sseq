@@ -9,6 +9,8 @@ mod exec;
 mod local;
 mod nassau_qi;
 mod queue;
+#[cfg(any(unix, windows))]
+pub mod remote;
 mod rows;
 #[cfg(any(unix, windows))]
 mod schema;
@@ -121,7 +123,10 @@ impl SaveDb {
         if let Some(db) = open.get(&path).and_then(Weak::upgrade) {
             return Ok(db);
         }
-        let exec: Arc<dyn SqlExec> = Arc::new(local::LocalExec::open(&path)?);
+        let exec: Arc<dyn SqlExec> = match remote::RemoteExec::discover(&path)? {
+            Some(remote) => Arc::new(remote),
+            None => Arc::new(local::LocalExec::open(&path)?),
+        };
         let run = register_run(&*exec)?;
         let db = Arc::new(Self {
             queue: WriteQueue::new(Arc::clone(&exec)),
@@ -373,32 +378,37 @@ impl SaveStore {
             .context("A complex must be bound to an algebra before its save is used")?;
         let (magic, prime, prefix) = binding.algebra.clone().unwrap();
 
-        let rows = self.db.query(Stmt::new(
-            "SELECT id, algebra_magic, algebra_prefix, prime FROM complexes WHERE kind = ? AND \
-             spec = ?",
-            vec![kind.name().into(), spec.as_str().into()],
-        ))?;
-        let id = if let Some(row) = rows.first() {
-            let stored = row[1].int()? as u32;
-            anyhow::ensure!(
-                stored == magic,
-                "Save {:?} holds this complex over a different algebra: stored magic \
-                 {stored:#010x} ({} at p={}), expected magic {magic:#010x} ({prefix} at p={prime})",
-                self.db.path,
-                row[2].text()?,
-                row[3].int()?,
-            );
-            if let Some(name) = &binding.name {
-                self.db.query(Stmt::new(
-                    "UPDATE complexes SET name = ? WHERE id = ?",
-                    vec![name.as_str().into(), row[0].clone()],
-                ))?;
+        // Another writer may create the row between the select and the insert; the insert then
+        // returns nothing and the select finds theirs.
+        let mut retried = None;
+        let id = loop {
+            let rows = self.db.query(Stmt::new(
+                "SELECT id, algebra_magic, algebra_prefix, prime FROM complexes WHERE kind = ? \
+                 AND spec = ?",
+                vec![kind.name().into(), spec.as_str().into()],
+            ))?;
+            if let Some(row) = rows.first() {
+                let stored = row[1].int()? as u32;
+                anyhow::ensure!(
+                    stored == magic,
+                    "Save {:?} holds this complex over a different algebra: stored magic \
+                     {stored:#010x} ({} at p={}), expected magic {magic:#010x} ({prefix} at \
+                     p={prime})",
+                    self.db.path,
+                    row[2].text()?,
+                    row[3].int()?,
+                );
+                if let Some(name) = &binding.name {
+                    self.db.query(Stmt::new(
+                        "UPDATE complexes SET name = ? WHERE id = ?",
+                        vec![name.as_str().into(), row[0].clone()],
+                    ))?;
+                }
+                break row[0].int()?;
             }
-            row[0].int()?
-        } else {
             let rows = self.db.query(Stmt::new(
                 "INSERT INTO complexes (kind, spec, algebra_prefix, prime, algebra_magic, name) \
-                 VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
                 vec![
                     kind.name().into(),
                     spec.as_str().into(),
@@ -408,7 +418,14 @@ impl SaveStore {
                     binding.name.as_deref().map_or(Value::Null, Value::from),
                 ],
             ))?;
-            rows[0][0].int()?
+            if let Some(row) = rows.first() {
+                break row[0].int()?;
+            }
+            anyhow::ensure!(
+                retried.replace(true).is_none(),
+                "Save {:?}: the complex row vanished while binding",
+                self.db.path
+            );
         };
         let resolved = Resolved {
             id,
@@ -775,37 +792,40 @@ impl SaveStore {
             Some(t) if Arc::ptr_eq(&t.db, &self.db) => Some(t.complex()?.id),
             _ => None,
         };
-        let rows = self.db.query(Stmt::new(
-            "SELECT id, kind, target, shift_n, shift_s FROM maps WHERE source = ? AND name = ?",
-            vec![Value::Int(source.id), name.into()],
-        ))?;
-        let map = if let Some(row) = rows.first() {
-            let id = row[0].int()?;
-            anyhow::ensure!(
-                row[1].text()? == kind
-                    && (row[3].int()?, row[4].int()?) == (shift.n().into(), shift.s().into()),
-                "Save {:?} already has a {} named {name:?} with shift ({}, {}); refusing to reuse \
-                 it as a {kind} with shift {shift}",
-                self.db.path,
-                row[1].text()?,
-                row[3].int()?,
-                row[4].int()?,
-            );
-            let stored_target = row[2].opt_int()?;
-            anyhow::ensure!(
-                stored_target.is_none() || target.is_none() || stored_target == target,
-                "Save {:?} already has a map named {name:?} into a different complex",
-                self.db.path,
-            );
-            self.db.query(Stmt::new(
-                "UPDATE maps SET run = ?, target = coalesce(target, ?) WHERE id = ?",
-                vec![Value::Int(self.db.run), target.into(), Value::Int(id)],
+        // As for complexes, a concurrent insert of the same map makes ours return nothing.
+        let mut retried = None;
+        let map = loop {
+            let rows = self.db.query(Stmt::new(
+                "SELECT id, kind, target, shift_n, shift_s FROM maps WHERE source = ? AND name = ?",
+                vec![Value::Int(source.id), name.into()],
             ))?;
-            id
-        } else {
+            if let Some(row) = rows.first() {
+                let id = row[0].int()?;
+                anyhow::ensure!(
+                    row[1].text()? == kind
+                        && (row[3].int()?, row[4].int()?) == (shift.n().into(), shift.s().into()),
+                    "Save {:?} already has a {} named {name:?} with shift ({}, {}); refusing to \
+                     reuse it as a {kind} with shift {shift}",
+                    self.db.path,
+                    row[1].text()?,
+                    row[3].int()?,
+                    row[4].int()?,
+                );
+                let stored_target = row[2].opt_int()?;
+                anyhow::ensure!(
+                    stored_target.is_none() || target.is_none() || stored_target == target,
+                    "Save {:?} already has a map named {name:?} into a different complex",
+                    self.db.path,
+                );
+                self.db.query(Stmt::new(
+                    "UPDATE maps SET run = ?, target = coalesce(target, ?) WHERE id = ?",
+                    vec![Value::Int(self.db.run), target.into(), Value::Int(id)],
+                ))?;
+                break id;
+            }
             let rows = self.db.query(Stmt::new(
                 "INSERT INTO maps (kind, source, target, shift_n, shift_s, name, left, right, \
-                 run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                 run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
                 vec![
                     kind.into(),
                     Value::Int(source.id),
@@ -818,7 +838,15 @@ impl SaveStore {
                     Value::Int(self.db.run),
                 ],
             ))?;
-            rows[0][0].int()?
+            if let Some(row) = rows.first() {
+                break row[0].int()?;
+            }
+            anyhow::ensure!(
+                retried.replace(true).is_none(),
+                "Save {:?} refused map {name:?}: its pair of maps already has a homotopy under \
+                 another name",
+                self.db.path
+            );
         };
         Ok(Self {
             db: Arc::clone(&self.db),
@@ -1221,5 +1249,51 @@ mod tests {
                 Value::Int(h1.map_id().unwrap())
             ]
         );
+    }
+
+    #[test]
+    fn a_server_shares_the_save() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let server = remote::serve(dir.path(), "127.0.0.1:0", Some("127.0.0.1")).unwrap();
+        let b = Bidegree::n_s(3, 2);
+        {
+            let store = open(dir.path());
+            assert!(format!("{:?}", store.db.exec).contains("RemoteExec"));
+            store.write_step(b, step(&[&[1, 0, 1]])).unwrap();
+            let h0 = store.map("h0", Some(&store), Bidegree::n_s(0, 1)).unwrap();
+            h0.write_map_values(b, &[vector(&[1])]).unwrap();
+        }
+        // A second client sees what the first committed.
+        let store = open(dir.path());
+        assert_eq!(store.step_done(b).unwrap(), Some(1));
+        drop(store);
+
+        drop(server);
+        assert!(!remote::addr_path(&dir.path().join("save.db")).exists());
+        let store = open(dir.path());
+        assert!(format!("{:?}", store.db.exec).contains("LocalExec"));
+        let h0 = store.map("h0", Some(&store), Bidegree::n_s(0, 1)).unwrap();
+        assert_eq!(h0.map_values(b, 1, 1).unwrap(), Some(vec![vector(&[1])]));
+    }
+
+    #[test]
+    fn a_dead_server_is_bypassed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("save.db");
+        // Nothing listens on port 1.
+        std::fs::write(remote::addr_path(&db), "127.0.0.1:1\ntoken\n").unwrap();
+        let store = open(dir.path());
+        assert!(format!("{:?}", store.db.exec).contains("LocalExec"));
+    }
+
+    #[test]
+    fn a_wrong_token_is_refused() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let server = remote::serve(dir.path(), "127.0.0.1:0", Some("127.0.0.1")).unwrap();
+        let db = dir.path().join("save.db");
+        std::fs::write(remote::addr_path(&db), format!("{}\nguess\n", server.addr)).unwrap();
+        // The server refuses the client and still holds the file.
+        let err = SaveStore::open(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("in use"), "{err}");
     }
 }

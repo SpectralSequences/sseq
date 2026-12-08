@@ -97,6 +97,11 @@
 //! most the last few seconds of work and never leaves a partial bidegree. See `SAVE-FORMAT.md` for
 //! the tables.
 //!
+//! A job holds its save's file exclusively while it runs. To let several jobs, on any machines that
+//! see the save, write to it at once, run the [save_server](../save_server/index.html) example on
+//! it first: jobs that open the save then find the server and send their writes through it. Saves
+//! in the older zarr layout are converted with [migrate_save](../migrate_save/index.html).
+//!
 //! # List of examples
 //! Click on the individual examples for further information.
 //!
@@ -112,9 +117,11 @@
 //! | [massey](../massey/index.html) | Compute Massey products. |
 //! | [num_gens](../num_gens/index.html) | Compute the dimension of Ext in each bidegree. |
 //! | [resolution_size](../resolution_size/index.html) | Compute the size of the minimal resolution in each bidegree |
+//! | [migrate_save](../migrate_save/index.html) | Convert a legacy zarr save into a SQLite save (needs the `zarr-migrate` feature). |
 //! | [resolve](../resolve/index.html) | Resolve a module to a fixed $(s, t)$ and potentially save the resolution. |
 //! | [resolve_through_stem](../resolve_through_stem/index.html) | Resolve a module to a fixed $(s, n)$ and potentially save the resolution. |
 //! | [save_bruner](../save_bruner/index.html) | Save the resolution in the format used by Bruner's [ext](http://www.rrb.wayne.edu/papers/index.html). |
+//! | [save_server](../save_server/index.html) | Serve a save to jobs in other processes and on other machines. |
 //! | [secondary](../secondary/index.html) | Compute $d_2$ differentials using the secondary Steenrod algebra. |
 //! | [secondary_product](../secondary_product/index.html) | Compute products in $\Mod_{C\lambda^2}$ using the secondary Steenrod algebra. |
 //! | [secondary_massey](../secondary_massey/index.html) | Compute Massey products in $\Mod_{C\lambda^2}$ using the secondary Steenrod algebra. |

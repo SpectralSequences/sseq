@@ -9,15 +9,19 @@ is `DDL` in `src/save/schema.rs`; this file explains how to read them.
 Exactly one process writes a save. A job that opens `save.db` directly takes SQLite's exclusive
 lock for as long as it runs, so a second job is refused rather than allowed to share the file:
 locking a file across the nodes of a network filesystem cannot be relied on, and one torn page can
-make the whole database unreadable. Jobs that must share a save connect to a `save_server` that
-owns the file.
+make the whole database unreadable. Jobs that must share a save go through a server instead
+(`examples/save_server.rs`): it holds the file and announces itself in `save.db.addr`, which
+names its address and a token and is readable only by its owner. A job that opens the save while
+the announcement names a live server sends every statement there; each request is one transaction,
+so concurrent jobs interleave by whole bidegrees. If the server goes away, jobs retry until one
+announces itself again, and an announcement nobody answers is ignored.
 
 Each job queues its writes and commits them every few seconds. Everything a resolution step writes
 commits in one transaction, so a crash loses at most the last few seconds of work and never leaves
 part of a bidegree.
 
-To copy a save that is being written, use `VACUUM INTO 'copy.db'`; copying the file itself can
-capture a half-written transaction.
+The lock also keeps other readers out, `sqlite3` included, while a job or server holds the file.
+Copy a save only when nothing holds it; copying it mid-write captures a half-written transaction.
 
 ## Identity
 
