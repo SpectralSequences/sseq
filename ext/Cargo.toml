@@ -21,7 +21,6 @@ once = { path = "crates/once" }
 query = { path = "crates/query" }
 sseq = { path = "crates/sseq", default-features = false }
 
-adler = "1"
 anyhow = "1.0.98"
 bitcode = { version = "0.6", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

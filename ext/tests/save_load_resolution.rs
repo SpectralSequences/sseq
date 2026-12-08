@@ -71,6 +71,65 @@ fn test_two_complexes_share_a_save() {
     assert_eq!(resolve("C2"), moore);
 }
 
+/// The stable and unstable resolutions over the Milnor algebra use different bases, so each keeps
+/// its own data in a shared save.
+#[test]
+fn test_stable_and_unstable_share_a_save() {
+    let tempdir = tempfile::TempDir::new().unwrap();
+    let max = Bidegree::n_s(8, 4);
+    let unstable =
+        construct_standard::<true, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
+    unstable.compute_through_stem(max);
+    drop(unstable);
+
+    let fresh = construct_standard::<false, _, _>("S_2@milnor", None).unwrap();
+    fresh.compute_through_stem(max);
+    for _ in 0..2 {
+        let stable =
+            construct_standard::<false, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
+        stable.compute_through_stem(max);
+        assert_eq!(
+            stable.graded_dimension_string(),
+            fresh.graded_dimension_string()
+        );
+    }
+    assert_eq!(ext::save::list_complexes(tempdir.path()).unwrap().len(), 2);
+}
+
+/// Nassau's algorithm and the standard one resolve a module differently, so each keeps its own
+/// data in a shared save, and each reloads its own.
+#[test]
+fn test_two_algorithms_share_a_save() {
+    use ext::utils::construct_nassau;
+
+    let tempdir = tempfile::TempDir::new().unwrap();
+    let max = Bidegree::n_s(8, 4);
+    for _ in 0..2 {
+        let nassau = construct_nassau("S_2", Some(tempdir.path().into())).unwrap();
+        nassau.compute_through_stem(max);
+        let standard =
+            construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
+        standard.compute_through_stem(max);
+        assert_eq!(
+            nassau.graded_dimension_string(),
+            standard.graded_dimension_string()
+        );
+    }
+    assert_eq!(ext::save::list_complexes(tempdir.path()).unwrap().len(), 2);
+}
+
+/// A directory holding a save in the format before the zarr store is refused rather than silently
+/// recomputed beside the old files.
+#[test]
+fn test_old_format_dir() {
+    let tempdir = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(tempdir.path().join("differentials")).unwrap();
+    let Err(err) = construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())) else {
+        panic!("opened a directory in the old format");
+    };
+    assert!(format!("{err:#}").contains("format before"), "{err:#}");
+}
+
 #[test]
 fn test_save_load_stem() {
     let tempdir = tempfile::TempDir::new().unwrap();

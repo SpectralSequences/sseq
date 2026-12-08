@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS runs (
 -- the identity; the algebra fields guard against reopening it over a different basis.
 CREATE TABLE IF NOT EXISTS complexes (
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('standard', 'nassau')),
+  kind TEXT NOT NULL CHECK (kind IN ('standard', 'standard_unstable', 'nassau')),
   spec TEXT NOT NULL,
   algebra_prefix TEXT NOT NULL,
   prime INT NOT NULL,

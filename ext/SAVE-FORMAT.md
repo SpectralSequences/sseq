@@ -25,9 +25,9 @@ Copy a save only when nothing holds it; copying it mid-write captures a half-wri
 
 ## Identity
 
-`complexes` has one row per resolution, identified by `kind` (`standard` or `nassau`, the algorithm
-that produced it) and `spec`, the module spec JSON (`null` for a complex built in code). Reopening a
-complex over a different algebra is an error. `maps` has one row per named chain map or homotopy,
+`complexes` has one row per resolution, identified by `kind` (`standard`, `standard_unstable` or
+`nassau`, the algorithm that produced it) and `spec`, the module spec JSON (`null` for a complex
+built in code). Reopening a complex over a different algebra is an error. `maps` has one row per named chain map or homotopy,
 identified by its source complex and name; `map_provenance` records how a map was built, and
 reopening a map with a different provenance or shift is an error.
 

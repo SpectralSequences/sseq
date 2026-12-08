@@ -129,7 +129,11 @@ where
         let algebra = complex.algebra();
         if let Some(store) = save_dir.store() {
             store.bind_to_algebra(
-                ComplexKind::Standard,
+                if U {
+                    ComplexKind::StandardUnstable
+                } else {
+                    ComplexKind::Standard
+                },
                 algebra.magic(),
                 algebra.prime().as_u32(),
                 algebra.prefix(),

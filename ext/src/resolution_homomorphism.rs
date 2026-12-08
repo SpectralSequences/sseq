@@ -357,7 +357,9 @@ where
         }
 
         if let Some(store) = self.save_dir.store()
-            && let Some(outputs) = store.map_values(input, num_gens, fx_dimension).unwrap()
+            && let Some(outputs) = store
+                .map_values(input, num_gens, fx_dimension)
+                .unwrap_or_else(|e| panic!("reading chain map {:?} at {input}: {e:#}", self.name))
         {
             return StepPrep::Done(f_cur.add_generators_from_rows_ooo(input.t(), outputs));
         }
@@ -449,7 +451,9 @@ where
     /// Write the chain map's value at `input` to the save store, if there is one to write to.
     fn save_chain_map(&self, input: Bidegree, outputs: &[FpVector]) {
         if let Some(store) = self.save_dir.store() {
-            store.write_map_values(input, outputs).unwrap();
+            store
+                .write_map_values(input, outputs)
+                .unwrap_or_else(|e| panic!("writing chain map {:?} at {input}: {e:#}", self.name));
         }
     }
 }

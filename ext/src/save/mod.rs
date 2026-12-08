@@ -39,6 +39,8 @@ use self::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComplexKind {
     Standard,
+    /// The standard algorithm over an unstable algebra, whose free modules have a different basis.
+    StandardUnstable,
     Nassau,
 }
 
@@ -47,6 +49,7 @@ impl ComplexKind {
     fn name(self) -> &'static str {
         match self {
             Self::Standard => "standard",
+            Self::StandardUnstable => "standard_unstable",
             Self::Nassau => "nassau",
         }
     }
@@ -81,6 +84,23 @@ impl std::fmt::Debug for SaveDb {
 /// and write queue.
 static OPEN: LazyLock<Mutex<HashMap<PathBuf, Weak<SaveDb>>>> = LazyLock::new(Default::default);
 
+/// Subdirectories of a save in the format before the zarr store, one per kind of data.
+///
+/// A new database beside them would silently recompute everything, so [`db_path`] refuses them.
+const OLD_FORMAT_DIRS: [&str; 11] = [
+    "kernels",
+    "differentials",
+    "res_qis",
+    "augmentation_qis",
+    "secondary_composites",
+    "secondary_intermediates",
+    "secondary_homotopys",
+    "chain_maps",
+    "chain_homotopys",
+    "nassau_differentials",
+    "nassau_qis",
+];
+
 /// The database file a save path names.
 ///
 /// A directory holds `save.db`; a path ending in `.db` is the file itself; any other path that
@@ -93,6 +113,12 @@ fn db_path(path: &Path) -> anyhow::Result<PathBuf> {
             "{path:?} is a save in the legacy zarr layout, which this build cannot read. Convert \
              it with the `migrate_save` example on the `sqlite-save-migrate` branch"
         );
+        if let Some(old) = OLD_FORMAT_DIRS.iter().find(|dir| path.join(dir).is_dir()) {
+            anyhow::bail!(
+                "{path:?} holds a save in the format before the zarr store (it has {old}/), which \
+                 this version cannot read; use a separate save directory"
+            );
+        }
         path.join("save.db")
     } else if path.exists() || path.extension().is_some_and(|e| e == "db") {
         path.to_owned()
