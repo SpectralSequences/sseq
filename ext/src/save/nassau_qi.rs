@@ -91,11 +91,21 @@ impl NassauQiWriter {
         lift.to_owned().to_bytes(&mut lift_bytes)?;
         let mut image_bytes = Vec::new();
         image.to_owned().to_bytes(&mut image_bytes)?;
+        self.write_pivot_bytes(col, &lift_bytes, &image_bytes)
+    }
+
+    /// Append a pivot whose lift and image are already `FpVector::to_bytes` serializations.
+    pub fn write_pivot_bytes(
+        &mut self,
+        col: u64,
+        lift_bytes: &[u8],
+        image_bytes: &[u8],
+    ) -> anyhow::Result<()> {
         self.command(&[
             &(col as i64).to_le_bytes(),
             &(lift_bytes.len() as u32).to_le_bytes(),
-            &lift_bytes,
-            &image_bytes,
+            lift_bytes,
+            image_bytes,
         ]);
         Ok(())
     }

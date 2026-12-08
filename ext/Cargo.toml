@@ -99,3 +99,7 @@ harness = false
 [[bench]]
 name = "load_resolution"
 harness = false
+
+[[example]]
+name = "migrate_save"
+required-features = ["zarr-migrate"]

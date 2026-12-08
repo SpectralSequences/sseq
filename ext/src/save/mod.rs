@@ -12,7 +12,7 @@ mod queue;
 mod rows;
 #[cfg(any(unix, windows))]
 mod schema;
-#[cfg(feature = "zarr-migrate")]
+#[cfg(all(feature = "zarr-migrate", any(unix, windows)))]
 pub mod zarr;
 
 use std::{
@@ -269,6 +269,27 @@ impl SaveStore {
     /// Block until every write so far is committed.
     pub fn flush(&self) -> anyhow::Result<()> {
         self.db.queue.flush()
+    }
+
+    /// Commit everything, then run SQLite's foreign key and structural checks on the whole
+    /// database. Reads the whole file, so it takes a while on a large save.
+    pub fn verify(&self) -> anyhow::Result<()> {
+        self.flush()?;
+        let violations = self
+            .db
+            .query(Stmt::new("PRAGMA foreign_key_check", vec![]))?;
+        anyhow::ensure!(
+            violations.is_empty(),
+            "{} foreign key violations, e.g. {:?}",
+            violations.len(),
+            violations[0]
+        );
+        let check = self.db.query(Stmt::new("PRAGMA quick_check", vec![]))?;
+        anyhow::ensure!(
+            check.len() == 1 && check[0][0] == Value::from("ok"),
+            "quick_check failed: {check:?}"
+        );
+        Ok(())
     }
 
     fn slot(&self) -> anyhow::Result<&ComplexSlot> {
@@ -642,6 +663,17 @@ impl SaveStore {
     pub fn quasi_inverse(&self, kind: QiKind, b: Bidegree) -> anyhow::Result<Option<Arc<[u8]>>> {
         let key = Self::key(Tab::Qi(kind), self.complex()?.id, 0, b.n(), b.s(), -1);
         Ok(self.get_one(key)?.map(|c| c.data))
+    }
+
+    /// Queue a `bitcode` quasi-inverse of `kind` at `b`, outside a resolution step.
+    pub fn write_quasi_inverse(
+        &self,
+        kind: QiKind,
+        b: Bidegree,
+        data: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let key = Self::key(Tab::Qi(kind), self.complex()?.id, 0, b.n(), b.s(), -1);
+        self.write_rows(vec![], vec![(key, blob_cell(data))], vec![])
     }
 
     /// Start writing the Nassau quasi-inverse at `b`.

@@ -243,6 +243,30 @@ fn zarr_err<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow::anyhow!("{e}")
 }
 
+/// Collect the indices of the chunk files under `dir`, which nests `depth` levels of directories
+/// named by index.
+fn collect_chunks(
+    dir: &Path,
+    depth: usize,
+    prefix: &mut Vec<u64>,
+    out: &mut Vec<Vec<u64>>,
+) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(i) = entry.file_name().to_string_lossy().parse::<u64>() else {
+            continue;
+        };
+        prefix.push(i);
+        if depth == 1 {
+            out.push(prefix.clone());
+        } else {
+            collect_chunks(&entry.path(), depth - 1, prefix, out)?;
+        }
+        prefix.pop();
+    }
+    Ok(())
+}
+
 /// Number of matrix rows per chunk in the ResQi `rows` array.
 ///
 /// Bounds the memory needed to read one chunk worth of rows.
@@ -514,6 +538,69 @@ impl ZarrSaveStore {
             }
         }
         Ok(())
+    }
+
+    /// Call `f` on every stored element of the shard-tier array `kind`, with its `(n, s[, idx])`
+    /// coordinates, reading one shard at a time.
+    pub fn scan(
+        &self,
+        kind: SaveKind,
+        mut f: impl FnMut(&[i32], Vec<u8>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let Some(arr) = self.shard_array(kind, false)? else {
+            return Ok(());
+        };
+        let shard: &[u64] = if kind.is_indexed() {
+            &[SHARD_N, SHARD_S, SHARD_IDX]
+        } else {
+            &[SHARD_N, SHARD_S]
+        };
+        let mut chunks = Vec::new();
+        let root = self.group_fs_path().join(kind.name()).join("c");
+        if root.exists() {
+            collect_chunks(&root, shard.len(), &mut Vec::new(), &mut chunks)?;
+        }
+        chunks.sort();
+        for chunk in chunks {
+            let elements: Vec<Vec<u8>> = arr.retrieve_chunk(&chunk).map_err(zarr_err)?;
+            for (i, element) in elements.into_iter().enumerate() {
+                if element.is_empty() {
+                    continue;
+                }
+                // Elements come in C order over the shard.
+                let mut rest = i as u64;
+                let mut coords = vec![0i32; shard.len()];
+                for d in (0..shard.len()).rev() {
+                    coords[d] = (chunk[d] * shard[d] + rest % shard[d]) as i32;
+                    rest /= shard[d];
+                }
+                coords[0] += N_MIN;
+                f(&coords, element)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The bidegrees that have a stream-tier group, i.e. some quasi-inverse.
+    pub fn qi_bidegrees(&self) -> anyhow::Result<Vec<Bidegree>> {
+        let dir = self.group_fs_path().join("qi");
+        let mut out = Vec::new();
+        if !dir.exists() {
+            return Ok(out);
+        }
+        for entry in std::fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            let name = name.to_string_lossy();
+            if let Some((n, s)) = name
+                .strip_prefix('n')
+                .and_then(|x| x.split_once("_s"))
+                .and_then(|(n, s)| Some((n.parse().ok()?, s.parse().ok()?)))
+            {
+                out.push(Bidegree::n_s(n, s));
+            }
+        }
+        out.sort_by_key(|b| (b.s(), b.n()));
+        Ok(out)
     }
 
     pub fn path(&self) -> &Path {
