@@ -563,20 +563,29 @@ impl ZarrSaveStore {
         }
         chunks.retain(|c| (c[0] * SHARD_N) as i64 + N_MIN as i64 <= max_n as i64);
         chunks.sort();
+        let per_shard: u64 = shard.iter().product();
         for chunk in chunks {
-            let elements: Vec<Vec<u8>> = arr.retrieve_chunk(&chunk).map_err(zarr_err)?;
-            for (i, element) in elements.into_iter().enumerate() {
-                if element.is_empty() {
-                    continue;
-                }
+            // One element at a time: a whole shard of high-stem data need not fit in memory.
+            for i in 0..per_shard {
                 // Elements come in C order over the shard.
-                let mut rest = i as u64;
-                let mut coords = vec![0i32; shard.len()];
+                let mut rest = i;
+                let mut start = vec![0u64; shard.len()];
                 for d in (0..shard.len()).rev() {
-                    coords[d] = (chunk[d] * shard[d] + rest % shard[d]) as i32;
+                    start[d] = chunk[d] * shard[d] + rest % shard[d];
                     rest /= shard[d];
                 }
-                coords[0] += N_MIN;
+                let n = start[0] as i32 + N_MIN;
+                if n > max_n {
+                    continue;
+                }
+                let subset =
+                    ArraySubset::new_with_start_shape(start.clone(), vec![1; shard.len()])?;
+                let element: Vec<Vec<u8>> = arr.retrieve_array_subset(&subset).map_err(zarr_err)?;
+                let Some(element) = element.into_iter().next().filter(|e| !e.is_empty()) else {
+                    continue;
+                };
+                let mut coords: Vec<i32> = start.iter().map(|&x| x as i32).collect();
+                coords[0] = n;
                 f(&coords, element)?;
             }
         }
