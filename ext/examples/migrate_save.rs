@@ -6,10 +6,10 @@
 //! ```
 //!
 //! The resolution, its kernels and secondary lifts, and every map under `products/` and
-//! `homotopies/` are converted. Standard resolutions keep their quasi-inverses, which lifting needs;
-//! Nassau quasi-inverses are recomputed on demand and are only converted with `--keep-qi`.
-//! `--max-stem` drops everything above a stem. `--check` then reads every converted row back through
-//! the store, as a reloading resolution does, and compares it with the zarr data.
+//! `homotopies/` are converted. Standard resolutions keep their quasi-inverses, which lifting
+//! needs; Nassau quasi-inverses are recomputed on demand and are only converted with `--keep-qi`.
+//! `--max-stem` drops everything above a stem. `--check` then reads every converted row back
+//! through the store, as a reloading resolution does, and compares it with the zarr data.
 //!
 //! The zarr layout did not record the dimensions of map values, nor the shift or target of a map,
 //! so these are reconstructed on the assumption that every map is a self-map of the resolution
@@ -130,6 +130,7 @@ struct Pass {
 }
 
 impl Pass {
+    /// Add `n` to the count of `what` rows.
     fn count(&mut self, what: &'static str, n: usize) {
         *self.rows.entry(what).or_default() += n;
     }
@@ -158,6 +159,8 @@ impl Pass {
     }
 }
 
+/// Convert the save, then check it if asked, exiting with status 2 if any row was skipped or
+/// differs.
 fn main() -> anyhow::Result<()> {
     ext::utils::init_logging()?;
     let mut args = std::env::args().skip(1);
@@ -381,6 +384,7 @@ fn dims(
     })
 }
 
+/// Convert the resolution steps, recording the generator count of each bidegree in `gens`.
 fn steps(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
@@ -450,6 +454,8 @@ fn steps(
     Ok(())
 }
 
+/// Convert the augmentation quasi-inverses, and the resolution's own quasi-inverses when they
+/// are kept.
 fn quasi_inverses(
     zarr: &ZarrSaveStore,
     store: &SaveStore,
@@ -522,8 +528,10 @@ fn quasi_inverses(
 }
 
 /// Convert the secondary lift stored in `zarr` (the resolution's, or a map's subgroup) into
-/// `store`. The homotopies were stored without their lengths, which are those of the free module
-/// at `b - lift_shift - (0, 1)`.
+/// `store`.
+///
+/// The homotopies were stored without their lengths, which are those of the free module at
+/// `b - lift_shift - (0, 1)`.
 fn secondary(
     zarr: &ZarrSaveStore,
     store: &SaveStore,

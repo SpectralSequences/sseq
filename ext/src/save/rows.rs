@@ -60,6 +60,7 @@ struct Layout {
 }
 
 impl Tab {
+    /// The table and columns that hold this kind of row.
     fn layout(self) -> Layout {
         let (table, owner, indexed, has_dim): (_, &'static [&'static str], _, _) = match self {
             Self::Bidegree => ("bidegrees", &["complex"], false, false),
@@ -116,6 +117,7 @@ struct SqlSet {
     get_bidegree: String,
 }
 
+/// The SQL for `tab`, built on first use.
 fn sql_set(tab: Tab) -> &'static SqlSet {
     use std::sync::LazyLock;
     const TABS: [Tab; 10] = [
@@ -135,6 +137,7 @@ fn sql_set(tab: Tab) -> &'static SqlSet {
     &SETS.iter().find(|(t, _)| *t == tab).unwrap().1
 }
 
+/// Build the SQL for `tab` from its [`Layout`].
 fn build_sql(tab: Tab) -> SqlSet {
     let l = tab.layout();
     let mut key_cols: Vec<&str> = l.owner.to_vec();
@@ -181,6 +184,7 @@ fn build_sql(tab: Tab) -> SqlSet {
 }
 
 impl Key {
+    /// The parameters that select this key's bidegree.
     fn owner_params(&self) -> Vec<Value> {
         let l = self.tab.layout();
         let mut v = vec![Value::Int(self.owner)];
@@ -195,6 +199,7 @@ impl Key {
         v
     }
 
+    /// The parameters that select this key's row.
     fn params(&self) -> Vec<Value> {
         let mut v = self.owner_params();
         if self.tab.indexed() {
@@ -248,11 +253,13 @@ fn encode(data: &Arc<[u8]>) -> (i64, Arc<[u8]>) {
     (0, Arc::clone(data))
 }
 
+/// `data` compressed with zstd, or `None` if compression fails.
 #[cfg(any(unix, windows))]
 fn compress(data: &[u8]) -> Option<Vec<u8>> {
     zstd::bulk::compress(data, ZSTD_LEVEL).ok()
 }
 
+/// Decompress a zstd blob.
 #[cfg(any(unix, windows))]
 fn decompress(stored: &[u8]) -> anyhow::Result<Vec<u8>> {
     // The frame records its content size, so this allocates exactly once.
@@ -263,12 +270,13 @@ fn decompress(stored: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(zstd::bulk::decompress(stored, len as usize)?)
 }
 
-// Targets without an OS never open a save, so these are never reached there.
+/// Never compress: zstd is unavailable here, and targets without an OS never open a save.
 #[cfg(not(any(unix, windows)))]
 fn compress(_: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// Fail: zstd is unavailable here, and targets without an OS never open a save.
 #[cfg(not(any(unix, windows)))]
 fn decompress(_: &[u8]) -> anyhow::Result<Vec<u8>> {
     anyhow::bail!("zstd is not available on this target")

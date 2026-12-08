@@ -11,6 +11,7 @@
 
 const USAGE: &str = "usage: save_server <save> [--bind ADDR] [--host NAME]";
 
+/// Serve the save until interrupted.
 fn main() -> anyhow::Result<()> {
     ext::utils::init_logging()?;
     let mut args = std::env::args().skip(1);

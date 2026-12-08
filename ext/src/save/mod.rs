@@ -1,5 +1,4 @@
-//! The save system: one SQLite database holding any number of complexes, maps between them, and
-//! their secondary lifts.
+//! The save system: one SQLite database of complexes, the maps between them and secondary lifts.
 
 // Without an OS there is no database to open, so the machinery behind `SaveDb::open` is unused.
 #![cfg_attr(not(any(unix, windows)), allow(dead_code))]
@@ -46,6 +45,7 @@ pub enum ComplexKind {
 }
 
 impl ComplexKind {
+    /// The name stored in the `kind` column of `complexes`.
     fn name(self) -> &'static str {
         match self {
             Self::Standard => "standard",
@@ -86,8 +86,8 @@ static OPEN: LazyLock<Mutex<HashMap<PathBuf, Weak<SaveDb>>>> = LazyLock::new(Def
 /// The database file a save path names.
 ///
 /// A directory holds `save.db`; a path ending in `.db` is the file itself; any other path that
-/// does not exist yet is created as a directory, so that scripts passing a save directory keep
-/// working.
+/// does not exist yet is created as a directory holding `save.db`, since callers usually name a
+/// save directory.
 fn db_path(path: &Path) -> anyhow::Result<PathBuf> {
     let file = if path.is_dir() {
         anyhow::ensure!(
@@ -116,6 +116,8 @@ fn db_path(path: &Path) -> anyhow::Result<PathBuf> {
 }
 
 impl SaveDb {
+    /// The database at the save path `path`, shared with any handle in this process that already
+    /// has it open, through a save server if one holds the file.
     #[cfg(any(unix, windows))]
     fn open(path: &Path) -> anyhow::Result<Arc<Self>> {
         let path = db_path(path)?;
@@ -138,6 +140,7 @@ impl SaveDb {
         Ok(db)
     }
 
+    /// Fail: this target has no file system to save to.
     #[cfg(not(any(unix, windows)))]
     fn open(path: &Path) -> anyhow::Result<Arc<Self>> {
         anyhow::bail!("Saving is not supported on this target (asked to open {path:?})")
@@ -196,6 +199,7 @@ struct ComplexSlot {
     resolved: OnceLock<Resolved>,
 }
 
+/// What a [`SaveStore`] reads and writes: a complex, or a map out of one.
 #[derive(Debug, Clone)]
 enum Scope {
     Complex(Arc<ComplexSlot>),
@@ -241,6 +245,7 @@ pub struct StepWrite {
     pub delete_kernel: Option<Bidegree>,
 }
 
+/// The cell storing `v`.
 fn vector_cell(v: &FpVector) -> Cell {
     let mut data = Vec::new();
     v.to_bytes(&mut data).expect("writing to a Vec cannot fail");
@@ -250,6 +255,7 @@ fn vector_cell(v: &FpVector) -> Cell {
     }
 }
 
+/// The cell storing the opaque bytes `data`.
 fn blob_cell(data: Vec<u8>) -> Cell {
     Cell {
         dim: 0,
@@ -297,6 +303,7 @@ impl SaveStore {
         Ok(())
     }
 
+    /// The complex this store is scoped to, or an error for a map's store.
     fn slot(&self) -> anyhow::Result<&ComplexSlot> {
         match &self.scope {
             Scope::Complex(slot) => Ok(slot),
@@ -343,6 +350,7 @@ impl SaveStore {
         self.resolve(Some(spec)).map(|_| ())
     }
 
+    /// The complex this store belongs to, looking up or creating its row on first use.
     fn complex(&self) -> anyhow::Result<Resolved> {
         match &self.scope {
             Scope::Complex(slot) => match slot.resolved.get() {
@@ -356,6 +364,8 @@ impl SaveStore {
         }
     }
 
+    /// Find or create the row of the complex with spec `spec`, or the spec already bound if
+    /// `None`, and bind this store to it.
     fn resolve(&self, spec: Option<&serde_json::Value>) -> anyhow::Result<Resolved> {
         let slot = self.slot()?;
         let mut binding = slot.binding.lock().unwrap();
@@ -444,6 +454,7 @@ impl SaveStore {
         })
     }
 
+    /// The id of the map this store is scoped to, or an error for a complex's store.
     fn map_id(&self) -> anyhow::Result<i64> {
         match &self.scope {
             Scope::Map { map, .. } => Ok(*map),
@@ -453,6 +464,7 @@ impl SaveStore {
 
     // --- Generic row access ---
 
+    /// Build a [`Key`] from its fields.
     fn key(tab: Tab, owner: i64, sub: i64, n: i32, s: i32, idx: i32) -> Key {
         Key {
             tab,
@@ -464,6 +476,7 @@ impl SaveStore {
         }
     }
 
+    /// The row at `key`: a pending change if there is one, else the committed row.
     fn get_one(&self, key: Key) -> anyhow::Result<Option<Cell>> {
         match self.db.queue.pending(&key) {
             Some(Pending::Put(cell)) => return Ok(Some(cell)),
@@ -536,6 +549,7 @@ impl SaveStore {
             .map(Some)
     }
 
+    /// Queue `stmts` as one transaction, with `changes` visible to reads until it commits.
     fn enqueue(&self, stmts: Vec<Stmt>, changes: Vec<(Key, Pending)>) -> anyhow::Result<()> {
         self.db.queue.enqueue(stmts, changes)
     }
@@ -562,6 +576,7 @@ impl SaveStore {
 
     // --- Resolution steps ---
 
+    /// The key of the `bidegrees` row that marks the step at `b` done.
     fn bidegree_key(&self, b: Bidegree) -> anyhow::Result<Key> {
         Ok(Self::key(
             Tab::Bidegree,
@@ -710,6 +725,7 @@ impl SaveStore {
         ))
     }
 
+    /// Queue the Nassau quasi-inverse at `b` that a [`NassauQiWriter`] has finished.
     fn write_nassau_qi(&self, b: Bidegree, data: Vec<u8>) -> anyhow::Result<()> {
         // SQLite's default limit on one value. A quasi-inverse this large is cheaper to recompute
         // than to store anyway.
@@ -779,6 +795,10 @@ impl SaveStore {
         self.open_map("chain_homotopy", name, None, shift, pair)
     }
 
+    /// Open the map `name` of `kind` out of this complex, creating its row if needed, and check
+    /// an existing row against `target` and `shift`.
+    ///
+    /// `pair` is the ids of the maps a homotopy is between.
     fn open_map(
         &self,
         kind: &'static str,
@@ -890,6 +910,7 @@ impl SaveStore {
         Ok(())
     }
 
+    /// The key of this map's value on generator `idx` at `b`.
     fn map_key(&self, b: Bidegree, idx: i32) -> anyhow::Result<Key> {
         Ok(Self::key(
             Tab::MapValue,
@@ -924,6 +945,7 @@ impl SaveStore {
 
     // --- Secondary lifts ---
 
+    /// The key of this store's row of the secondary table `tab`.
     fn secondary_key(&self, tab: Tab, n: i32, s: i32, idx: i32) -> anyhow::Result<Key> {
         let (complex, map) = self.secondary_owner()?;
         Ok(Self::key(tab, complex, map, n, s, idx))
@@ -1073,6 +1095,7 @@ pub fn list_complexes(path: impl AsRef<Path>) -> anyhow::Result<Vec<ComplexInfo>
 mod tests {
     use super::*;
 
+    /// A store in `dir` bound to a test complex.
     fn open(dir: &Path) -> SaveStore {
         let store = SaveStore::open(dir).unwrap();
         store
@@ -1084,10 +1107,12 @@ mod tests {
         store
     }
 
+    /// The vector over F_2 with these entries.
     fn vector(entries: &[u32]) -> FpVector {
         FpVector::from_slice(ValidPrime::new(2), entries)
     }
 
+    /// A step with these differentials and nothing else.
     fn step(vectors: &[&[u32]]) -> StepWrite {
         StepWrite {
             differentials: vectors.iter().map(|v| vector(v)).collect(),

@@ -1,9 +1,4 @@
 //! The encoding of a Nassau quasi-inverse as one blob.
-//!
-//! Layout, all little-endian: `target_dim: u64`, `zero_mask_dim: u64`, `profile_len: u32`, the
-//! subalgebra profile bytes, `num_commands: u64`, then each command as `len: u32` and `len` bytes.
-//! A command starts with an `i64` code: [`CODE_SIGNATURE`] followed by `u16`s, [`CODE_FIX`], or a
-//! non-negative pivot column followed by `lift_len: u32`, the lift bytes and the image bytes.
 
 use std::sync::Arc;
 
@@ -12,7 +7,9 @@ use sseq::coordinates::Bidegree;
 
 use super::SaveStore;
 
+/// The code of a [`NassauCommand::Signature`].
 const CODE_SIGNATURE: i64 = -2;
+/// The code of a [`NassauCommand::Fix`].
 const CODE_FIX: i64 = -3;
 
 /// One command in a Nassau quasi-inverse.
@@ -33,6 +30,11 @@ pub enum NassauCommand {
 }
 
 /// Builds a Nassau quasi-inverse in memory and saves it on [`Self::finish`].
+///
+/// Layout, all little-endian: `target_dim: u64`, `zero_mask_dim: u64`, `profile_len: u32`, the
+/// subalgebra profile bytes, `num_commands: u64`, then each command as `len: u32` and `len` bytes.
+/// A command starts with an `i64` code: `CODE_SIGNATURE` followed by `u16`s, `CODE_FIX`, or a
+/// non-negative pivot column followed by `lift_len: u32`, the lift bytes and the image bytes.
 pub struct NassauQiWriter {
     store: SaveStore,
     b: Bidegree,
@@ -42,6 +44,7 @@ pub struct NassauQiWriter {
 }
 
 impl NassauQiWriter {
+    /// Start a quasi-inverse at `b` in `store`, writing its header.
     pub(super) fn new(
         store: SaveStore,
         b: Bidegree,
@@ -63,6 +66,7 @@ impl NassauQiWriter {
         }
     }
 
+    /// Append one command made of the concatenation of `parts`.
     fn command(&mut self, parts: &[&[u8]]) {
         let len: usize = parts.iter().map(|p| p.len()).sum();
         self.body.extend_from_slice(&(len as u32).to_le_bytes());
@@ -139,15 +143,18 @@ fn take<'a>(data: &'a [u8], pos: &mut usize, n: usize) -> anyhow::Result<&'a [u8
     Ok(out)
 }
 
+/// Read a little-endian `u64` at `*pos` and advance past it.
 fn u64_at(data: &[u8], pos: &mut usize) -> anyhow::Result<u64> {
     Ok(u64::from_le_bytes(take(data, pos, 8)?.try_into().unwrap()))
 }
 
+/// Read a little-endian `u32` at `*pos` and advance past it.
 fn u32_at(data: &[u8], pos: &mut usize) -> anyhow::Result<u32> {
     Ok(u32::from_le_bytes(take(data, pos, 4)?.try_into().unwrap()))
 }
 
 impl NassauQiReader {
+    /// Read the header of the quasi-inverse in `data`.
     pub(super) fn new(data: Arc<[u8]>) -> anyhow::Result<Self> {
         let mut pos = 0;
         let target_dim = u64_at(&data, &mut pos)?;
@@ -180,6 +187,7 @@ impl NassauQiReader {
         &self.subalgebra_profile
     }
 
+    /// Decode one command, without its length prefix.
     fn parse(bytes: &[u8]) -> anyhow::Result<NassauCommand> {
         let mut pos = 0;
         let code = u64_at(bytes, &mut pos)? as i64;

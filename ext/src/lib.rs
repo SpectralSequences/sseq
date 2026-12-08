@@ -93,14 +93,14 @@
 //! each is identified by its module spec. Products are saved with the source of the chain map,
 //! under the product's name, and reopening a name with a different class is an error.
 //!
-//! Each bidegree is written in one transaction, so a program terminated halfway through loses at
-//! most the last few seconds of work and never leaves a partial bidegree. See `SAVE-FORMAT.md` for
-//! the tables.
+//! Writes are committed periodically and each bidegree in one transaction, so a program terminated
+//! halfway through loses only its uncommitted work and never leaves a partial bidegree. See
+//! `SAVE-FORMAT.md` for the tables.
 //!
 //! A job holds its save's file exclusively while it runs. To let several jobs, on any machines that
 //! see the save, write to it at once, run the [save_server](../save_server/index.html) example on
 //! it first: jobs that open the save then find the server and send their writes through it. Saves
-//! in the older zarr layout are converted with [migrate_save](../migrate_save/index.html).
+//! in the legacy zarr layout are converted with [migrate_save](../migrate_save/index.html).
 //!
 //! # List of examples
 //! Click on the individual examples for further information.

@@ -315,8 +315,9 @@ fn bind_module_spec(save_dir: &SaveDirectory, spec: &Value) -> anyhow::Result<()
 /// Reconstruct a resolution from a save alone, without re-supplying the module spec.
 ///
 /// Reads the module spec and algebra that [`construct`] recorded, rebuilds the [`Config`], and
-/// resolves back into the same save. Errors unless the save holds exactly one complex of the kind
-/// [`construct`] builds that was created through [`construct`] (one built in code records no spec).
+/// resolves back into the same save. Errors unless the save holds exactly one module with a
+/// recorded spec, counting only resolutions of the kind [`construct`] builds if there are any. A
+/// complex built in code records no spec.
 pub fn construct_from_save(save_dir: impl AsRef<Path>) -> anyhow::Result<QueryModuleResolution> {
     let save_dir = save_dir.as_ref().to_owned();
     let kind = if cfg!(feature = "nassau") {

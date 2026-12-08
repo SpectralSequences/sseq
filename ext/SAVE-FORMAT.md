@@ -16,9 +16,9 @@ the announcement names a live server sends every statement there; each request i
 so concurrent jobs interleave by whole bidegrees. If the server goes away, jobs retry until one
 announces itself again, and an announcement nobody answers is ignored.
 
-Each job queues its writes and commits them every few seconds. Everything a resolution step writes
-commits in one transaction, so a crash loses at most the last few seconds of work and never leaves
-part of a bidegree.
+Each job queues its writes and commits them at least every `COMMIT_INTERVAL` (`src/save/queue.rs`).
+Everything a resolution step writes commits in one transaction, so a crash loses at most one commit
+interval of work and never leaves part of a bidegree.
 
 The lock also keeps other readers out, `sqlite3` included, while a job or server holds the file.
 Copy a save only when nothing holds it; copying it mid-write captures a half-written transaction.

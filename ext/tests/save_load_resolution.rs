@@ -171,6 +171,8 @@ fn test_load_secondary() {
     lift3.compute_homotopies();
 }
 
+/// A save directory holds one database, which records each complex's module spec (its identity,
+/// and what it is rebuilt from), label and algebra.
 #[test]
 fn test_save_is_one_database() {
     let tempdir = tempfile::TempDir::new().unwrap();
@@ -182,8 +184,6 @@ fn test_save_is_one_database() {
     resolution.set_name("S_2".into());
     resolution.compute_through_bidegree(Bidegree::s_t(3, 3));
 
-    // A save directory holds one database, which is self-describing: it records the module spec
-    // (the identity, and what the complex is rebuilt from), the label and the algebra.
     assert!(tempdir.path().join("save.db").exists());
     let complexes = ext::save::list_complexes(tempdir.path()).unwrap();
     let [complex] = &complexes[..] else {

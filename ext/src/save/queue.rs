@@ -38,6 +38,7 @@ struct Group {
     bytes: usize,
 }
 
+/// The queue, guarded by [`Shared::state`].
 #[derive(Default)]
 struct State {
     groups: Vec<Group>,
@@ -53,6 +54,7 @@ struct State {
     error: Option<String>,
 }
 
+/// What a [`WriteQueue`] shares with its committer thread.
 struct Shared {
     exec: Arc<dyn SqlExec>,
     state: Mutex<State>,
@@ -181,6 +183,8 @@ impl Drop for WriteQueue {
     }
 }
 
+/// The committer thread: commit every queued group in one transaction whenever the oldest is
+/// [`COMMIT_INTERVAL`] old, [`COMMIT_BYTES`] are queued, or a flush or shutdown asks.
 fn commit_loop(shared: &Shared) {
     loop {
         let groups = {

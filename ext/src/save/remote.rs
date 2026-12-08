@@ -36,12 +36,14 @@ pub fn addr_path(db: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Append `x` as a little-endian `u32`, failing if it does not fit.
 fn put_u32(out: &mut Vec<u8>, x: usize) -> std::io::Result<()> {
     let x = u32::try_from(x).map_err(|_| std::io::Error::other("length exceeds u32"))?;
     out.extend_from_slice(&x.to_le_bytes());
     Ok(())
 }
 
+/// Append `v` as a tag byte followed by its payload.
 fn put_value(out: &mut Vec<u8>, v: &Value) -> std::io::Result<()> {
     match v {
         Value::Null => out.push(0),
@@ -67,6 +69,7 @@ fn put_value(out: &mut Vec<u8>, v: &Value) -> std::io::Result<()> {
 struct Frame<'a>(&'a [u8]);
 
 impl Frame<'_> {
+    /// Split `n` bytes off the front.
     fn take(&mut self, n: usize) -> std::io::Result<&[u8]> {
         if self.0.len() < n {
             return Err(std::io::Error::new(
@@ -79,23 +82,28 @@ impl Frame<'_> {
         Ok(head)
     }
 
+    /// Read one byte.
     fn u8(&mut self) -> std::io::Result<u8> {
         Ok(self.take(1)?[0])
     }
 
+    /// Read a little-endian `u32`.
     fn u32(&mut self) -> std::io::Result<usize> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
     }
 
+    /// Read a little-endian `u64`.
     fn u64(&mut self) -> std::io::Result<u64> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
 
+    /// Read `len` bytes of UTF-8.
     fn string(&mut self, len: usize) -> std::io::Result<String> {
         String::from_utf8(self.take(len)?.to_vec())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
+    /// Read a value written by [`put_value`].
     fn value(&mut self) -> std::io::Result<Value> {
         Ok(match self.u8()? {
             0 => Value::Null,
@@ -118,12 +126,14 @@ impl Frame<'_> {
     }
 }
 
+/// Send `payload` behind its `u64` length.
 fn write_frame(w: &mut impl Write, payload: &[u8]) -> std::io::Result<()> {
     w.write_all(&(payload.len() as u64).to_le_bytes())?;
     w.write_all(payload)?;
     w.flush()
 }
 
+/// Receive one frame written by [`write_frame`].
 fn read_frame(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
     let mut len = [0; 8];
     r.read_exact(&mut len)?;
@@ -132,6 +142,7 @@ fn read_frame(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Encode a batch of statements as a request payload.
 fn encode_request(stmts: &[Stmt]) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::with_capacity(stmts.iter().map(|s| s.size() + s.sql.len() + 16).sum());
     put_u32(&mut out, stmts.len())?;
@@ -146,6 +157,7 @@ fn encode_request(stmts: &[Stmt]) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Decode a payload written by [`encode_request`].
 fn decode_request(buf: &[u8]) -> std::io::Result<Vec<Stmt>> {
     let mut f = Frame(buf);
     (0..f.u32()?)
@@ -160,6 +172,7 @@ fn decode_request(buf: &[u8]) -> std::io::Result<Vec<Stmt>> {
         .collect()
 }
 
+/// Encode the rows of each statement, or the error that rolled the batch back.
 fn encode_response(result: &anyhow::Result<Vec<Rows>>) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
     match result {
@@ -208,6 +221,7 @@ struct Conn {
 }
 
 impl Conn {
+    /// Connect to the server at `addr` and authenticate with `token`.
     fn connect(addr: &str, token: &str) -> anyhow::Result<Self> {
         let sock = addr
             .to_socket_addrs()?
@@ -232,6 +246,7 @@ impl Conn {
         Ok(conn)
     }
 
+    /// Send one request and wait for its response.
     fn call(&mut self, request: &[u8]) -> std::io::Result<Result<Vec<Rows>, String>> {
         write_frame(&mut self.w, request)?;
         decode_response(&read_frame(&mut self.r)?)
