@@ -18,23 +18,13 @@ use fp::{
 };
 use itertools::Itertools;
 use once::{OnceBiVec, OnceVec};
-use serde::{Deserialize, Serialize};
 use sseq::coordinates::{Bidegree, BidegreeGenerator};
 
 use crate::{
     chain_complex::{AugmentedChainComplex, ChainComplex},
-    save::{SaveDirectory, SaveKind},
+    save::{ComplexKind, QiKind, SaveDirectory, StepWrite},
     utils::parallel::ParallelGuard,
 };
-
-#[derive(Serialize, Deserialize)]
-struct DifferentialPayload {
-    num_gens: usize,
-    target_res_dimension: usize,
-    target_cc_dimension: usize,
-    differentials: Vec<FpVector>,
-    chain_maps: Vec<FpVector>,
-}
 
 /// In [`MuResolution::compute_through_stem`] and [`MuResolution::compute_through_bidegree`], we pass
 /// this struct around to inform the supervisor what bidegrees have been computed. We use an
@@ -138,8 +128,16 @@ where
         let save_dir = save_dir.try_into().map_err(Into::into)?;
         let algebra = complex.algebra();
         if let Some(store) = save_dir.store() {
-            store.bind_to_algebra(algebra.magic(), algebra.prime().as_u32(), algebra.prefix())?;
-            store.bind_resolver(if U { "classic_unstable" } else { "classic" })?;
+            store.bind_to_algebra(
+                if U {
+                    ComplexKind::StandardUnstable
+                } else {
+                    ComplexKind::Standard
+                },
+                algebra.magic(),
+                algebra.prime().as_u32(),
+                algebra.prefix(),
+            )?;
         }
         let min_degree = complex.min_degree();
         let zero_module = Arc::new(MuFreeModule::new(algebra, "F_{-1}".to_string(), min_degree));
@@ -161,7 +159,9 @@ where
     }
 
     pub fn set_name(&mut self, name: String) {
-        // The label never gates loading; the module spec from `bind_module_spec` does.
+        // Record the label in the save store (if any) so the on-disk `zarr.json` is
+        // self-describing. Best-effort and purely informational — the module spec written by
+        // `bind_module_spec` is what actually guards loading.
         if !name.is_empty()
             && let Some(store) = self.save_dir.store()
             && let Err(e) = store.set_complex_name(&name)
@@ -239,7 +239,7 @@ where
 
         if let Some(store) = self.save_dir.store()
             && let Some(data) = store
-                .read(SaveKind::Kernel, b)
+                .kernel(b)
                 .with_context(|| format!("Failed to read kernel at {b}"))
                 .unwrap()
         {
@@ -286,7 +286,7 @@ where
         {
             let bytes = bitcode::serialize(&kernel).unwrap();
             store
-                .write(SaveKind::Kernel, b, &bytes)
+                .write_kernel(b, bytes)
                 .with_context(|| format!("Failed to write kernel at {b}"))
                 .unwrap();
         }
@@ -413,35 +413,31 @@ where
         let target_res_dimension = target_res.dimension(b.t());
 
         if let Some(store) = self.save_dir.store()
-            && let Some(data) = store
-                .read(SaveKind::Differential, b)
+            && let Some(step) = store
+                .step(b, true)
                 .with_context(|| format!("Failed to read differential at {b}"))
                 .unwrap()
         {
-            let payload: DifferentialPayload = bitcode::deserialize(&data)
-                .with_context(|| format!("Failed to deserialize differential at {b}"))
-                .unwrap();
-
-            let num_new_gens = payload.num_gens;
-            assert_eq!(
-                target_cc_dimension, payload.target_cc_dimension,
+            let num_new_gens = step.differentials.len();
+            assert!(
+                step.augmentations
+                    .iter()
+                    .all(|v| v.len() == target_cc_dimension),
                 "Malformed data: mismatched augmentation target dimension"
             );
 
             self.add_generators(b, num_new_gens);
 
-            current_differential.add_generators_from_rows(b.t(), payload.differentials);
-            current_chain_map.add_generators_from_rows(b.t(), payload.chain_maps);
+            current_differential.add_generators_from_rows(b.t(), step.differentials);
+            current_chain_map.add_generators_from_rows(b.t(), step.augmentations);
 
-            // res qi — structured zarr layout (pivots + chunked rows)
             if self.load_quasi_inverse {
-                if let Some(reader) = store
-                    .stream_res_qi(b, self.prime())
+                if let Some(data) = store
+                    .quasi_inverse(QiKind::Res, b)
                     .with_context(|| format!("Failed to read res qi at {b}"))
                     .unwrap()
                 {
-                    let res_qi = reader
-                        .into_quasi_inverse()
+                    let res_qi: QuasiInverse = bitcode::deserialize(&data)
                         .with_context(|| format!("Failed to deserialize res qi at {b}"))
                         .unwrap();
 
@@ -460,7 +456,7 @@ where
             }
 
             if let Some(qi_data) = store
-                .read(SaveKind::AugmentationQi, b)
+                .quasi_inverse(QiKind::Augmentation, b)
                 .with_context(|| format!("Failed to read augmentation qi at {b}"))
                 .unwrap()
             {
@@ -517,7 +513,7 @@ where
             {
                 let bytes = bitcode::serialize(&kernel).unwrap();
                 store
-                    .write(SaveKind::Kernel, b, &bytes)
+                    .write_kernel(b, bytes)
                     .with_context(|| format!("Failed to write kernel at {b}"))
                     .unwrap();
             }
@@ -671,46 +667,26 @@ where
         if self.should_save
             && let Some(store) = self.save_dir.store()
         {
-            // Write resolution qi as a structured group (pivots + rows arrays).
-            store
-                .write_res_qi(b, &res_qi)
-                .with_context(|| format!("Failed to write res qi at {b}"))
-                .unwrap();
-
-            // Write augmentation qi
-            let qi_bytes = bitcode::serialize(&cm_qi).unwrap();
-            store
-                .write(SaveKind::AugmentationQi, b, &qi_bytes)
-                .with_context(|| format!("Failed to write augmentation qi at {b}"))
-                .unwrap();
-
-            // Build and write differential payload last for crash safety
-            let differentials = (0..num_new_gens)
-                .map(|n| current_differential.output(b.t(), n).clone())
-                .collect();
-            let chain_maps = (0..num_new_gens)
-                .map(|n| current_chain_map.output(b.t(), n).clone())
-                .collect();
-            let payload = DifferentialPayload {
-                num_gens: num_new_gens,
-                target_res_dimension,
-                target_cc_dimension,
-                differentials,
-                chain_maps,
+            let step = StepWrite {
+                differentials: (0..num_new_gens)
+                    .map(|n| current_differential.output(b.t(), n).clone())
+                    .collect(),
+                augmentations: Some(
+                    (0..num_new_gens)
+                        .map(|n| current_chain_map.output(b.t(), n).clone())
+                        .collect(),
+                ),
+                quasi_inverses: vec![
+                    (QiKind::Res, bitcode::serialize(&res_qi).unwrap()),
+                    (QiKind::Augmentation, bitcode::serialize(&cm_qi).unwrap()),
+                ],
+                // The kernel at `(s - 1, t)` was only kept to compute this step.
+                delete_kernel: (b.s() > 0).then(|| Bidegree::n_s(b.n() + 1, b.s() - 1)),
             };
-            let payload_bytes = bitcode::serialize(&payload).unwrap();
             store
-                .write(SaveKind::Differential, b, &payload_bytes)
+                .write_step(b, step)
                 .with_context(|| format!("Failed to write differential at {b}"))
                 .unwrap();
-
-            // Delete kernel
-            if b.s() > 0 {
-                let prev = Bidegree::n_s(b.n() + 1, b.s() - 1);
-                store.delete(SaveKind::Kernel, prev).unwrap_or_else(|e| {
-                    tracing::warn!("Failed to delete kernel at ({}, {}): {e}", b.s() - 1, b.t());
-                });
-            }
         }
 
         if self.load_quasi_inverse {
@@ -876,7 +852,7 @@ where
                             || !self
                                 .save_dir
                                 .store()
-                                .is_some_and(|store| store.exists(SaveKind::Differential, check_b)))
+                                .is_some_and(|store| store.step_done(check_b).unwrap().is_some()))
                     {
                         scope.spawn(move |_| {
                             self.kernels.insert(next_b, self.get_kernel(next_b));
@@ -948,8 +924,13 @@ where
             }
             true
         } else if let Some(store) = self.save_dir.store() {
-            if let Some(reader) = store.stream_res_qi(b, self.prime()).unwrap() {
-                reader.apply(results, inputs).unwrap();
+            if let Some(data) = store.quasi_inverse(QiKind::Res, b).unwrap() {
+                let qi: QuasiInverse = bitcode::deserialize(&data)
+                    .with_context(|| format!("Failed to deserialize res qi at {b}"))
+                    .unwrap();
+                for (input, result) in inputs.iter().zip_eq(results) {
+                    qi.apply(result.into(), 1, input.into());
+                }
                 true
             } else {
                 false

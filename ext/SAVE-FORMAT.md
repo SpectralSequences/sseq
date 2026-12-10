@@ -1,75 +1,73 @@
 # Save format
 
-A save directory is one [Zarr v3](https://zarr-specs.readthedocs.io/en/latest/v3/core/v3.0.html)
-store. Integers are little-endian, and an `FpVector` is serialized as its limbs (`u64`s).
+A save is one SQLite database, `save.db`. It holds any number of resolutions, the named chain maps
+and homotopies between them, and their secondary lifts. The authoritative definition of the tables
+is `DDL` in `src/save/schema.rs`; this file explains how to read them.
 
-## Layout
+## Writers
 
-```text
-save_dir/
-  zarr.json                          # root group: identity attributes (below)
-  {kind}/                            # shard-tier array of one kind
-  qi/n{n}_s{s}/{res_qi,nassau_qi}/   # stream-tier group of one quasi-inverse
-  products/{name}/                   # a named ResolutionHomomorphism
-    chain_map/, secondary_composite/, secondary_intermediate/, secondary_homotopy/
-  homotopies/{left}__{right}/        # a ChainHomotopy between two named maps
-    chain_homotopy/, secondary_composite/, secondary_intermediate/, secondary_homotopy/
+Exactly one process writes a save. A job that opens `save.db` directly takes SQLite's exclusive
+lock for as long as it runs, so a second job is refused rather than allowed to share the file:
+locking a file across the nodes of a network filesystem cannot be relied on, and one torn page can
+make the whole database unreadable. Jobs that must share a save go through a server instead
+(`examples/save_server.rs`): it holds the file and announces itself in `save.db.addr`, which
+names its address and a token and is readable only by its owner. A job that opens the save while
+the announcement names a live server sends every statement there; each request is one transaction,
+so concurrent jobs interleave by whole bidegrees. If the server goes away, jobs retry until one
+announces itself again, and an announcement nobody answers is ignored.
+
+Each job queues its writes and commits them at least every `COMMIT_INTERVAL` (`src/save/queue.rs`).
+Everything a resolution step writes commits in one transaction, so a crash loses at most one commit
+interval of work and never leaves part of a bidegree.
+
+The lock also keeps other readers out, `sqlite3` included, while a job or server holds the file.
+Copy a save only when nothing holds it; copying it mid-write captures a half-written transaction.
+
+## Identity
+
+`complexes` has one row per resolution, identified by `kind` (`standard`, `standard_unstable` or
+`nassau`, the algorithm that produced it) and `spec`, the module spec JSON (`null` for a complex
+built in code). Reopening a complex over a different algebra is an error. `maps` has one row per named chain map or homotopy,
+identified by its source complex and name; `map_provenance` records how a map was built, and
+reopening a map with a different provenance or shift is an error.
+
+## Rows
+
+Everything else hangs off a generator `(n, s, idx)`:
+
+| Table | Holds |
+| --- | --- |
+| `bidegrees` | one row per resolution step done, with its number of generators |
+| `generators` | the differential of each generator |
+| `augmentations` | the chain map to the resolved complex, for standard resolutions |
+| `kernels` | scratch needed to resume a standard resolution |
+| `quasi_inverses` | optional cached quasi-inverses, per bidegree |
+| `map_values` | the value of a map or homotopy on each source generator |
+| `secondary_*` | secondary lifts of a complex (`map = 0`) or of a map |
+
+A row in `bidegrees` is the only explicit completion marker, because zero generators is a real
+answer. Any other kind is complete at a bidegree when it has a row for each generator there.
+
+## Encoding
+
+Vectors are `FpVector::to_bytes`: little-endian `u64` limbs. Each vector row records its length in
+`dim`, so a row decodes with only the prime (from `complexes`) and `dim`. Blobs are stored raw when
+`codec` is 0 and zstd-compressed when it is 1; `crc` is the CRC-32C of the decoded bytes and is
+checked on every read.
+
+Kernels and the standard quasi-inverses are `bitcode` serializations of `Subspace` and
+`QuasiInverse`. Nassau quasi-inverses are a command stream described in `src/save/nassau_qi.rs`.
+Secondary composites are `SecondaryComposite::to_bytes`.
+
+## Python
+
+The standard library reads a save that no job is writing:
+
+```python
+import sqlite3
+db = sqlite3.connect("file:save.db?mode=ro", uri=True)
+for n, s, num_gens in db.execute(
+    "SELECT n, s, num_gens FROM bidegrees WHERE complex = 1 ORDER BY s, n"
+):
+    ...
 ```
-
-The root group's attributes identify the resolution: `algebra_magic`, `prime` and
-`algebra_prefix` bind the algebra, `module_spec` binds the module (the JSON it was built from),
-`resolver` binds the algorithm (`classic`, `classic_unstable` or `nassau`), and `complex_name` is a
-label. Opening a store for a different algebra, module or algorithm is an error, and so is opening
-a directory that holds a save in the format before the zarr store.
-
-Map names become group names under `products/` and `homotopies/`, so they must be valid zarr node
-names: no `/`, and not starting with `__`.
-
-Each file is written to a temporary `{key}.{pid}.{n}.tmp` beside it and renamed into place, so an
-interrupted write leaves the old file intact. Nothing reads the temporary files, and one left by a
-crash can be deleted.
-
-## Shard tier
-
-Each kind is one `vlen-bytes` array with one element per bidegree, indexed `[n - N_MIN, s]`
-(`N_MIN` is the most negative stem; stems can be negative), or per generator, indexed
-`[n - N_MIN, s, idx]`. The shape grows as needed to cover every element. Elements are grouped
-into shards with a CRC32C each. An empty element means nothing is saved there.
-
-| kind | per | payload |
-|---|---|---|
-| `differential` | bidegree | `bitcode` of `{num_gens, target_res_dimension, target_cc_dimension, differentials, chain_maps}` |
-| `kernel` | bidegree | `bitcode` of the `Subspace`, in reduced row echelon form |
-| `augmentation_qi` | bidegree | `bitcode` of the quasi-inverse of the augmentation |
-| `nassau_differential` | bidegree | `num_new_gens: u64, target_dim: u64`, then `d` of each new generator |
-| `chain_map`, `chain_homotopy` | bidegree | the value on each generator of the source |
-| `secondary_composite` | generator | `SecondaryComposite::to_bytes` |
-| `secondary_intermediate` | generator | `len: u64`, then the intermediate vector |
-| `secondary_homotopy` | bidegree | the value on each generator |
-
-A `kernel` is deleted once the next filtration is computed.
-
-## Stream tier
-
-Quasi-inverses are too large to hold whole, so each is a zstd-compressed group read and written a
-chunk at a time. Its `finished` attribute is set last; a group without it is treated as missing.
-Every chunk is stored, even one equal to the fill value, so a finished group missing a chunk is
-corrupt.
-
-`res_qi` (the quasi-inverse of a standard resolution's differential): attributes `source_dim`,
-`target_dim` and `image_dim`; `pivots`, an `i64` array of length `target_dim`; and `rows`, a `u8`
-array of shape `[image_dim, 8 * limbs]` holding the lift of each pivot. A dimension of 0 is stored
-as 1, so the attributes, not the array shapes, give the lengths.
-
-`nassau_qi` (the quasi-inverse in Nassau's algorithm): attributes `target_dim`, `zero_mask_dim`
-(the masked dimension under the zero signature), `subalgebra_profile` and `num_commands`, and a
-`vlen-bytes` array `commands` with one command per element. The commands drive a state machine
-whose state is the current signature, starting at zero:
-
-- a pivot column `col >= 0` as `i64`, then the lift's byte length as `u32`, the lift and the
-  image. The pivot and the image are in the original basis, the lift in the masked basis of the
-  current signature.
-- `-2`, then the new signature as one `u16` per profile entry.
-- `-3`: apply the differential fix. When resolving through a stem, a quasi-inverse is computed
-  before the generators of its source bidegree, so it misses them. They have zero signature, so
-  the fix comes at the end of the zero-signature commands.

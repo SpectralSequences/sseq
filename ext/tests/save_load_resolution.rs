@@ -35,7 +35,9 @@ fn test_save_load() {
     );
 }
 
-/// Reusing an Adem-basis save directory with the Milnor basis must fail at `bind_to_algebra`.
+/// Resolving once with the Adem algebra and then attempting to reuse the same save dir with the
+/// Milnor algebra must fail loudly via the `bind_to_algebra` check, not silently mix data from
+/// the two bases. Resurrected from the pre-zarr `wrong_algebra` test in master.
 #[test]
 #[should_panic(expected = "different algebra")]
 fn test_wrong_algebra() {
@@ -47,45 +49,73 @@ fn test_wrong_algebra() {
     construct_standard::<false, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
 }
 
-/// Reusing a save directory for a different module over the same algebra must fail at the recorded
-/// module spec.
+/// One save holds several complexes: resolving a different module into the same save keeps each
+/// module's data apart, and each reloads its own.
 #[test]
-#[should_panic(expected = "different complex")]
-fn test_wrong_complex() {
+fn test_two_complexes_share_a_save() {
     let tempdir = tempfile::TempDir::new().unwrap();
-    let resolution1 =
-        construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
-    resolution1.compute_through_bidegree(Bidegree::s_t(2, 2));
+    let max = Bidegree::n_s(8, 4);
+    let resolve = |spec: &str| {
+        let resolution =
+            construct_standard::<false, _, _>(spec, Some(tempdir.path().into())).unwrap();
+        resolution.compute_through_stem(max);
+        resolution.graded_dimension_string()
+    };
 
+    let sphere = resolve("S_2");
     // Same Steenrod algebra at p = 2, but a different module (the mod-2 Moore complex).
-    construct_standard::<false, _, _>("C2", Some(tempdir.path().into())).unwrap();
+    let moore = resolve("C2");
+    assert_ne!(sphere, moore);
+
+    assert_eq!(resolve("S_2"), sphere);
+    assert_eq!(resolve("C2"), moore);
 }
 
-/// Two algorithms resolve one complex differently, so a save made by Nassau's algorithm must not
-/// be reused by the classic one: their secondary data would not match.
+/// The stable and unstable resolutions over the Milnor algebra use different bases, so each keeps
+/// its own data in a shared save.
 #[test]
-#[should_panic(expected = "different resolution algorithm")]
-fn test_wrong_resolver() {
+fn test_stable_and_unstable_share_a_save() {
+    let tempdir = tempfile::TempDir::new().unwrap();
+    let max = Bidegree::n_s(8, 4);
+    let unstable =
+        construct_standard::<true, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
+    unstable.compute_through_stem(max);
+    drop(unstable);
+
+    let fresh = construct_standard::<false, _, _>("S_2@milnor", None).unwrap();
+    fresh.compute_through_stem(max);
+    for _ in 0..2 {
+        let stable =
+            construct_standard::<false, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
+        stable.compute_through_stem(max);
+        assert_eq!(
+            stable.graded_dimension_string(),
+            fresh.graded_dimension_string()
+        );
+    }
+    assert_eq!(ext::save::list_complexes(tempdir.path()).unwrap().len(), 2);
+}
+
+/// Nassau's algorithm and the standard one resolve a module differently, so each keeps its own
+/// data in a shared save, and each reloads its own.
+#[test]
+fn test_two_algorithms_share_a_save() {
     use ext::utils::construct_nassau;
 
     let tempdir = tempfile::TempDir::new().unwrap();
-    let resolution1 = construct_nassau("S_2", Some(tempdir.path().into())).unwrap();
-    resolution1.compute_through_stem(Bidegree::n_s(4, 2));
-
-    construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
-}
-
-/// The stable and unstable resolutions over the Milnor algebra use different bases, so neither may
-/// reuse the other's save.
-#[test]
-#[should_panic(expected = "different resolution algorithm")]
-fn test_wrong_stability() {
-    let tempdir = tempfile::TempDir::new().unwrap();
-    let resolution1 =
-        construct_standard::<true, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
-    resolution1.compute_through_bidegree(Bidegree::s_t(2, 2));
-
-    construct_standard::<false, _, _>("S_2@milnor", Some(tempdir.path().into())).unwrap();
+    let max = Bidegree::n_s(8, 4);
+    for _ in 0..2 {
+        let nassau = construct_nassau("S_2", Some(tempdir.path().into())).unwrap();
+        nassau.compute_through_stem(max);
+        let standard =
+            construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
+        standard.compute_through_stem(max);
+        assert_eq!(
+            nassau.graded_dimension_string(),
+            standard.graded_dimension_string()
+        );
+    }
+    assert_eq!(ext::save::list_complexes(tempdir.path()).unwrap().len(), 2);
 }
 
 /// A directory holding a save in the format before the zarr store is refused rather than silently
@@ -200,54 +230,41 @@ fn test_load_secondary() {
     lift3.compute_homotopies();
 }
 
-/// A save records its data as zarr arrays and identifies its complex in the root group.
+/// A save directory holds one database, which records each complex's module spec (its identity,
+/// and what it is rebuilt from), label and algebra.
 #[test]
-fn test_zarr_store_exists() {
+fn test_save_is_one_database() {
     let tempdir = tempfile::TempDir::new().unwrap();
 
     let mut resolution =
         construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
-    // The name is recorded on the store as its label.
+    // Naming the resolution records a human-readable label on its complex, mirroring how the CLI
+    // labels its resolutions.
     resolution.set_name("S_2".into());
     resolution.compute_through_bidegree(Bidegree::s_t(3, 3));
 
-    // Verify data was stored in zarr format
-    let store_path = tempdir.path();
-    assert!(
-        store_path.join("zarr.json").exists(),
-        "zarr root group missing"
-    );
-    assert!(
-        store_path.join("differential/zarr.json").exists(),
-        "shard-tier differential array missing"
-    );
-
-    // The root group records the module spec and the label next to the algebra binding.
-    let root_meta = std::fs::read_to_string(store_path.join("zarr.json")).unwrap();
-    assert!(
-        root_meta.contains("module_spec"),
-        "root group should record the module spec; got: {root_meta}"
-    );
-    assert!(
-        root_meta.contains("complex_name") && root_meta.contains("S_2"),
-        "root group should record the complex name; got: {root_meta}"
-    );
-    assert!(
-        root_meta.contains("algebra_magic"),
-        "recording the spec must not drop the algebra binding; got: {root_meta}"
-    );
+    assert!(tempdir.path().join("save.db").exists());
+    let complexes = ext::save::list_complexes(tempdir.path()).unwrap();
+    let [complex] = &complexes[..] else {
+        panic!("expected one complex, found {complexes:?}");
+    };
+    assert_eq!(complex.kind, "standard");
+    assert_eq!(complex.name.as_deref(), Some("S_2"));
+    assert_eq!(complex.algebra_prefix, "milnor");
+    assert!(!complex.spec.is_null());
 }
 
-/// `construct_from_save` rebuilds a `construct`ed complex from its directory alone and resumes the
-/// saved data.
+/// A save created through `construct` is self-describing: `construct_from_save` can rebuild the
+/// complex from the directory alone, without the caller re-supplying the `"S_2"` spec, and the
+/// reconstructed resolution resumes the cached data.
 #[test]
 fn test_construct_from_save() {
-    use ext::utils::{construct, construct_from_save};
+    use ext::utils::{construct_from_save, construct_standard};
 
     let tempdir = tempfile::TempDir::new().unwrap();
 
-    // `construct` picks the algorithm `construct_from_save` rebuilds with.
-    let resolution1 = construct("S_2", Some(tempdir.path().into())).unwrap();
+    let resolution1 =
+        construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
     resolution1.compute_through_stem(Bidegree::n_s(10, 6));
 
     // Reopen the directory without telling the code what module it holds.
@@ -272,148 +289,4 @@ fn test_construct_from_save_missing_spec() {
 
     let tempdir = tempfile::TempDir::new().unwrap();
     assert!(construct_from_save(tempdir.path()).is_err());
-}
-
-/// A write past an array's shape grows the shape before storing, so the array's metadata covers
-/// every element in it.
-#[test]
-fn test_shard_array_grows() {
-    use ext::save::{SaveKind, ZarrSaveStore};
-    use sseq::coordinates::BidegreeGenerator;
-
-    let tempdir = tempfile::TempDir::new().unwrap();
-    let store = ZarrSaveStore::create(tempdir.path()).unwrap();
-    let shape = || -> Vec<u64> {
-        let meta =
-            std::fs::read_to_string(tempdir.path().join("secondary_composite/zarr.json")).unwrap();
-        let meta: serde_json::Value = serde_json::from_str(&meta).unwrap();
-        serde_json::from_value(meta["shape"].clone()).unwrap()
-    };
-
-    let near = BidegreeGenerator::n_s(3, 2, 0);
-    store
-        .write(SaveKind::SecondaryComposite, near, b"near")
-        .unwrap();
-    let initial = shape();
-
-    let far = BidegreeGenerator::n_s(3, 2, initial[2] as usize + 5);
-    store
-        .write(SaveKind::SecondaryComposite, far, b"far")
-        .unwrap();
-    let grown = shape();
-    assert!(grown[2] > initial[2] + 5, "{initial:?} -> {grown:?}");
-    assert_eq!(grown[..2], initial[..2]);
-
-    // A second handle, opened from disk, reads both elements.
-    let reopened = ZarrSaveStore::create(tempdir.path()).unwrap();
-    for (g, data) in [(near, &b"near"[..]), (far, &b"far"[..])] {
-        assert_eq!(
-            reopened
-                .read(SaveKind::SecondaryComposite, g)
-                .unwrap()
-                .as_deref(),
-            Some(data)
-        );
-    }
-}
-
-/// Two handles on one subgroup share its shard locks, so writes through both to elements of one
-/// shard are all kept, and every write leaves no temporary file behind.
-#[test]
-fn test_subgroup_handles_share_locks() {
-    use ext::save::{SaveKind, ZarrSaveStore};
-
-    let tempdir = tempfile::TempDir::new().unwrap();
-    let root = ZarrSaveStore::create(tempdir.path()).unwrap();
-    let handles = [
-        root.subgroup("products/f").unwrap(),
-        root.subgroup("products/f").unwrap(),
-    ];
-    // Stems 0..8 and filtrations 0..8 fall in one shard.
-    let cells: Vec<Bidegree> = (0..8)
-        .flat_map(|n| (0..8).map(move |s| Bidegree::n_s(n, s)))
-        .collect();
-
-    std::thread::scope(|scope| {
-        for (i, handle) in handles.iter().enumerate() {
-            let cells = &cells;
-            scope.spawn(move || {
-                for (j, &b) in cells.iter().enumerate() {
-                    if j % 2 == i {
-                        handle
-                            .write(SaveKind::ChainMap, b, format!("{b}").as_bytes())
-                            .unwrap();
-                    }
-                }
-            });
-        }
-    });
-
-    for &b in &cells {
-        assert_eq!(
-            handles[0].read(SaveKind::ChainMap, b).unwrap(),
-            Some(format!("{b}").into_bytes()),
-            "lost the write at {b}"
-        );
-    }
-
-    let mut stack = vec![tempdir.path().to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            assert!(
-                !path.to_string_lossy().ends_with(".tmp"),
-                "left a temporary file: {path:?}"
-            );
-            if path.is_dir() {
-                stack.push(path);
-            }
-        }
-    }
-}
-
-/// A finished quasi-inverse missing one of its chunks is an error, not rows of zeros.
-#[test]
-fn test_res_qi_missing_chunk() {
-    use ext::save::ZarrSaveStore;
-    use fp::prime::ValidPrime;
-
-    let tempdir = tempfile::TempDir::new().unwrap();
-    let resolution = construct_standard::<false, _, _>("S_2", Some(tempdir.path().into())).unwrap();
-    resolution.compute_through_stem(Bidegree::n_s(6, 4));
-    drop(resolution);
-
-    // Pick a saved quasi-inverse with at least one row.
-    let qi_dir = tempdir.path().join("qi");
-    let (b, chunk) = std::fs::read_dir(&qi_dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .find_map(|name| {
-            let chunk = qi_dir.join(&name).join("res_qi/rows/c/0/0");
-            let (n, s) = name.strip_prefix('n')?.split_once("_s")?;
-            chunk
-                .exists()
-                .then(|| (Bidegree::n_s(n.parse().unwrap(), s.parse().unwrap()), chunk))
-        })
-        .expect("no saved quasi-inverse has rows");
-
-    let store = ZarrSaveStore::create(tempdir.path()).unwrap();
-    let p = ValidPrime::new(2);
-    assert!(
-        store
-            .stream_res_qi(b, p)
-            .unwrap()
-            .unwrap()
-            .into_quasi_inverse()
-            .is_ok()
-    );
-
-    std::fs::remove_file(chunk).unwrap();
-    let err = store
-        .stream_res_qi(b, p)
-        .unwrap()
-        .unwrap()
-        .into_quasi_inverse()
-        .unwrap_err();
-    assert!(err.to_string().contains("missing"), "{err:#}");
 }

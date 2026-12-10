@@ -16,7 +16,7 @@ use crate::{
     CCC,
     chain_complex::{AugmentedChainComplex, BoundedChainComplex, ChainComplex, FiniteChainComplex},
     resolution::{Resolution, UnstableResolution},
-    save::{SaveDirectory, ZarrSaveStore},
+    save::SaveDirectory,
 };
 
 // We build docs with --all-features so the docs are at the feature = "nassau" version
@@ -303,9 +303,8 @@ where
     Ok(resolution)
 }
 
-/// Pin the save store (if any) to `spec` and record it in the store.
-///
-/// The directory then rejects reuse for a different complex and describes itself.
+/// Identify the complex in the save (if any) by its module spec, so that each module resolved
+/// into one save keeps its own data, and the save records how to rebuild it.
 fn bind_module_spec(save_dir: &SaveDirectory, spec: &Value) -> anyhow::Result<()> {
     if let Some(store) = save_dir.store() {
         store.bind_module_spec(spec)?;
@@ -313,27 +312,43 @@ fn bind_module_spec(save_dir: &SaveDirectory, spec: &Value) -> anyhow::Result<()
     Ok(())
 }
 
-/// Reconstruct a resolution from a save directory alone, without re-supplying the module spec.
+/// Reconstruct a resolution from a save alone, without re-supplying the module spec.
 ///
-/// Rebuilds the [`Config`] from the `module_spec` and `algebra_prefix` that [`construct`] recorded,
-/// and resolves into the same directory with the algorithm [`construct`] uses. A directory with no
-/// recorded spec, such as one made by `new_with_save` directly, or one resolved by another
-/// algorithm, is an error.
+/// Reads the module spec and algebra that [`construct`] recorded, rebuilds the [`Config`], and
+/// resolves back into the same save. Errors unless the save holds exactly one module with a
+/// recorded spec, counting only resolutions of the kind [`construct`] builds if there are any. A
+/// complex built in code records no spec.
 pub fn construct_from_save(save_dir: impl AsRef<Path>) -> anyhow::Result<QueryModuleResolution> {
     let save_dir = save_dir.as_ref().to_owned();
-    let attrs = ZarrSaveStore::read_root_attributes(&save_dir)
-        .with_context(|| format!("Failed to open save store at {save_dir:?}"))?;
-    let module = attrs.get("module_spec").cloned().with_context(|| {
-        format!(
-            "Save store at {save_dir:?} has no recorded module spec; it was not created through \
-             `construct`, so the complex cannot be reconstructed from the directory alone"
-        )
-    })?;
-    let algebra = attrs
-        .get("algebra_prefix")
-        .and_then(|v| v.as_str())
-        .with_context(|| format!("Save store at {save_dir:?} has no recorded algebra"))?;
-    let config: Config = (module, algebra).try_into()?;
+    let kind = if cfg!(feature = "nassau") {
+        "nassau"
+    } else {
+        "standard"
+    };
+    let complexes: Vec<_> = crate::save::list_complexes(&save_dir)
+        .with_context(|| format!("Failed to open save at {save_dir:?}"))?
+        .into_iter()
+        .filter(|c| !c.spec.is_null())
+        .collect();
+    // The module is what names the complex; a resolution of the other kind still records it, and
+    // this build then resolves it afresh beside that one.
+    let ours: Vec<_> = complexes.iter().filter(|c| c.kind == kind).collect();
+    let candidates = if ours.is_empty() {
+        let mut all: Vec<_> = complexes.iter().collect();
+        all.sort_by_cached_key(|c| (c.spec.to_string(), c.algebra_prefix.clone()));
+        all.dedup_by(|a, b| a.spec == b.spec && a.algebra_prefix == b.algebra_prefix);
+        all
+    } else {
+        ours
+    };
+    let [complex] = candidates[..] else {
+        anyhow::bail!(
+            "Save at {save_dir:?} holds {} modules with a recorded spec ({kind} resolutions \
+             preferred); construct_from_save needs exactly one",
+            candidates.len()
+        );
+    };
+    let config: Config = (complex.spec.clone(), complex.algebra_prefix.as_str()).try_into()?;
     construct(config, Some(save_dir))
 }
 
@@ -423,7 +438,9 @@ pub fn unicode_num(n: usize) -> char {
 ///   basis.
 /// - `load_quasi_inverse`: Whether or not the quasi-inverses of the resolution should be stored.
 ///   Note that if there is a save directory, then quasi-inverses will never be stored in memory;
-///   they must be accessed via `apply_quasi_inverse`.
+///   they must be accessed via `apply_quasi_inverse`. With the `nassau` feature this has no effect:
+///   Nassau's resolution never holds quasi-inverses in memory, and `apply_quasi_inverse` reads one
+///   from the save directory when it holds it and otherwise recomputes it on demand.
 ///
 /// # Returns
 /// A [`QueryModuleResolution`]. Note that this type depends on whether the `nassau` feature is
@@ -457,11 +474,10 @@ pub fn query_module_only(
         resolution.load_quasi_inverse = load_quasi_inverse;
     }
 
+    // Nassau's `apply_quasi_inverse` recomputes a quasi-inverse on demand when there is no saved
+    // one to read, so a caller that will lift needs nothing from us here.
     #[cfg(feature = "nassau")]
-    assert!(
-        !load_quasi_inverse,
-        "Quasi inverse loading not support with Nassau. Please use a save directory instead"
-    );
+    let _ = load_quasi_inverse;
 
     resolution.set_name(name);
 
@@ -700,6 +716,32 @@ pub(crate) mod parallel {
 
     pub(crate) fn is_in_parallel() -> bool {
         PARALLEL_DEPTH.with(|depth| depth.get()) > 0
+    }
+
+    /// `(0..n).map(f).collect()`, computed in parallel, as a guarded fan-out.
+    ///
+    /// The calling thread is marked [in parallel](is_in_parallel) until every item is done, and so
+    /// is each thread while it runs an item. Every item is a task of its own (rather than a leaf of
+    /// a `join` tree), so a thread only ever waits for this fan-out inside a marked region: a
+    /// bidegree task it steals while waiting sees [`is_in_parallel`] and is retried instead of
+    /// holding the fan-out up. With fewer than two items, `f` simply runs on the calling thread.
+    pub(crate) fn guarded_map<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
+        if n < 2 {
+            return (0..n).map(f).collect();
+        }
+        let _guard = ParallelGuard::new();
+        let mut results: Vec<Option<R>> = Vec::with_capacity(n);
+        results.resize_with(n, || None);
+        let f = &f;
+        maybe_rayon::in_place_scope(|scope| {
+            for (i, slot) in results.iter_mut().enumerate() {
+                scope.spawn(move |_| {
+                    let _guard = ParallelGuard::new();
+                    *slot = Some(f(i));
+                });
+            }
+        });
+        results.into_iter().map(Option::unwrap).collect()
     }
 }
 

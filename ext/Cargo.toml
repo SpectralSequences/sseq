@@ -25,6 +25,7 @@ anyhow = "1.0.98"
 bitcode = { version = "0.6", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 byteorder = "1.5.0"
+crc32c = "0.6"
 dashmap = "6.1.0"
 itertools = { version = "0.14.0", default-features = false, features = [
     "use_alloc",
@@ -34,18 +35,11 @@ serde_json = { version = "1.0.141", features = ["preserve_order"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 
-zstd = { version = "0.13.3", optional = true }
-
-# `filesystem` and `zstd` build only under `cfg(any(windows, unix))`; other targets use the
-# in-memory store of the `platform` modules in `src/save.rs`.
+# The save system is SQLite (a C build) on a filesystem, so it exists only where there is a real
+# OS. `wasm32-unknown-unknown` (the web frontend) is neither `windows` nor `unix` and never saves.
 [target.'cfg(any(windows, unix))'.dependencies]
-zarrs = { version = "0.23", default-features = false, features = ["filesystem", "sharding", "crc32c", "zstd"] }
-# Not used directly: the floor brings in `FilesystemStore::rename` and the sync after `set`, which
-# the atomic writes in `src/save.rs` rely on.
-zarrs_filesystem = "0.3.13"
-
-[target.'cfg(not(any(windows, unix)))'.dependencies]
-zarrs = { version = "0.23", default-features = false, features = ["sharding", "crc32c"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+zstd = "0.13.3"
 
 [target.'cfg(unix)'.dependencies]
 ctrlc = { version = "3", features = ["termination"] }
