@@ -1,5 +1,6 @@
 //! Ext as a bigraded ring and its modules.
 
+pub mod cotor;
 pub mod massey;
 pub mod secondary;
 pub mod tensor_resolution;
@@ -16,6 +17,7 @@ use fp::{
 use sseq::coordinates::{Bidegree, BidegreeElement, BidegreeGenerator};
 
 pub use self::{
+    cotor::{CotorDifferential, cotor_ext, dual_comodule},
     secondary::{SecondaryExtAlgebra, SecondaryExtModule, SecondaryProduct},
     tensor_resolution::{Antipode, TensorResolutionDifferential, tensor_resolution_ext},
 };
