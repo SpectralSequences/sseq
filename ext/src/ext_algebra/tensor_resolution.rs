@@ -301,9 +301,20 @@ where
     /// If `M` has elements in negative degrees. Suspend it first: $\Ext(\Sigma^k M, k)$ is
     /// $\Ext(M, k)$ shifted by `k`.
     pub fn new(resolution: Arc<CC>, module: Arc<N>) -> Self {
+        Self::build(resolution, module, true)
+    }
+
+    /// As [`new`](Self::new), but `δ_Q` is neither read from nor written to the resolution's
+    /// save, for a run that will not open it again. No save group is created.
+    pub fn new_without_save(resolution: Arc<CC>, module: Arc<N>) -> Self {
+        Self::build(resolution, module, false)
+    }
+
+    /// [`new`](Self::new), with the save group only if `save`.
+    fn build(resolution: Arc<CC>, module: Arc<N>, save: bool) -> Self {
         assert_nonnegative(&*module);
         let antipode = Antipode::new(resolution.algebra());
-        let save_dir = match resolution.save_dir().store() {
+        let save_dir = match resolution.save_dir().store().filter(|_| save) {
             Some(parent) => SaveDirectory::Store(
                 parent
                     .subgroup(&format!("tensor/{}", save_group_name(&module.to_string())))
@@ -322,13 +333,6 @@ where
             disk_reads: std::sync::atomic::AtomicUsize::new(0),
             save_dir,
         }
-    }
-
-    /// This differential without its save group: `δ_Q` is neither read from nor written to the
-    /// resolution's save, for a run that will not open it again.
-    pub fn without_save(mut self) -> Self {
-        self.save_dir = SaveDirectory::None;
-        self
     }
 
     /// The prime of the $k$-resolution.
@@ -892,6 +896,9 @@ where
     /// $P_\bullet \otimes M$ for `resolution` = $P_\bullet$ and `module` = `M`, with nothing
     /// computed yet.
     ///
+    /// As for [`TensorResolutionDifferential::new`], `M` must be fully defined in every degree a
+    /// computed box reads: the generators of each $Q_s$ in a degree are fixed when it is reached.
+    ///
     /// # Panics
     ///
     /// If `M` has elements in negative degrees, as [`TensorResolutionDifferential::new`].
@@ -1312,9 +1319,8 @@ mod tests {
         (algebra, antipode)
     }
 
-    /// χ fixes the primitive degree-1 generator, and χ² = id since `A` is cocommutative.
+    /// The coproduct multiplies the factors of an Adem monomial in order.
     ///
-    /// Both checks are independent of the algebra's basis.
     /// Over the Adem basis `Sq²Sq¹` decomposes into two factors, so its coproduct depends on the
     /// order they are multiplied in: `Δ(Sq²Sq¹) = Δ(Sq²)Δ(Sq¹)` has the term `Sq²Sq¹ ⊗ 1`, where
     /// `Δ(Sq¹)Δ(Sq²) = Δ(Sq³)` would have `Sq³ ⊗ 1`.
@@ -1346,6 +1352,9 @@ mod tests {
         assert!(!terms.contains(&(3, sq3, 0, 0)));
     }
 
+    /// χ fixes the primitive degree-1 generator, and χ² = id since `A` is cocommutative.
+    ///
+    /// Both checks are independent of the algebra's basis.
     #[test]
     fn antipode_low_degree_and_involution() {
         let (algebra, chi) = sphere_antipode(10);
@@ -1475,6 +1484,13 @@ mod tests {
                 .unwrap_or_else(|err| panic!("cannot create the group {e:?}: {err}"));
         }
         assert_eq!(save_group_name("RP_1"), "%52%50_1");
+        // 201 bytes encoded: the prefix backs off to the last whole escape.
+        let cut = save_group_name(&"A".repeat(67));
+        assert_eq!(cut.len(), 180 + 18, "{cut:?}");
+        assert!(
+            cut[..180].ends_with("%41") && cut[180..].starts_with("%h"),
+            "{cut:?}"
+        );
     }
 
     /// A module in negative degrees is refused rather than given a truncated cochain basis.
@@ -1546,6 +1562,26 @@ mod tests {
         }
     }
 
+    /// The dual of a Nassau resolution reads a differential value shorter than its target, whose
+    /// missing coefficients are zero, as at `h0²` in `(s, t) = (2, 2)` beside `h1`.
+    #[test]
+    fn dualized_nassau_differential_reads_short_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let k_res =
+            Arc::new(crate::utils::construct_nassau("S_2", Some(dir.path().to_owned())).unwrap());
+        k_res.compute_through_bidegree(Bidegree::s_t(3, 6));
+        let delta = DualizedDifferential::new(Arc::clone(&k_res));
+        for s in 0..3 {
+            for t in s..=6 {
+                let m = delta.matrix(Bidegree::s_t(s, t)).expect("computed");
+                assert!(
+                    m.is_zero(),
+                    "a minimal resolution has zero coboundary, at {s}, {t}"
+                );
+            }
+        }
+    }
+
     /// The `δ_Q` matrices are saved under the $k$-resolution's save directory, and a fresh engine
     /// over the same directory reads them back and reproduces $\Ext(C2, k)$.
     #[test]
@@ -1584,12 +1620,11 @@ mod tests {
 
         // Every δ_Q the check used is on disk, so the engine below reads rather than computes it.
         // An empty bidegree reads none.
+        let group = format!("tensor/{}", save_group_name(&c2_name(&k_res.algebra())));
+        assert!(dir.path().join(&group).join("zarr.json").is_file());
         let store = crate::save::ZarrSaveStore::create(dir.path())
             .unwrap()
-            .subgroup(&format!(
-                "tensor/{}",
-                save_group_name(&c2_name(&k_res.algebra()))
-            ))
+            .subgroup(&group)
             .unwrap();
         for n in 0..=nn {
             for s in 0..=ss {
@@ -1624,8 +1659,8 @@ mod tests {
         );
     }
 
-    /// A differential [`without_save`](TensorResolutionDifferential::without_save) computes the
-    /// same cohomology and leaves no `δ_Q` in the resolution's save.
+    /// A differential built [`new_without_save`](TensorResolutionDifferential::new_without_save)
+    /// computes the same cohomology and creates no save group.
     #[test]
     fn tensor_delta_without_save_writes_nothing() {
         let (nn, ss) = (10, 6);
@@ -1639,13 +1674,10 @@ mod tests {
         let direct = Arc::new(construct_standard::<false, _, _>("C2", None).unwrap());
         direct.compute_through_stem(Bidegree::n_s(nn, ss));
 
-        let engine = Arc::new(
-            TensorResolutionDifferential::new(
-                Arc::clone(&k_res),
-                finite_module(&k_res.algebra(), "C2", t_max),
-            )
-            .without_save(),
-        );
+        let engine = Arc::new(TensorResolutionDifferential::new_without_save(
+            Arc::clone(&k_res),
+            finite_module(&k_res.algebra(), "C2", t_max),
+        ));
         let ext = ExtModule::over_unit(Arc::new(ExtAlgebra::new(Arc::clone(&k_res))))
             .with_differential(Arc::clone(&engine) as Arc<dyn ExtDifferential>);
         for n in 0..=nn {
@@ -1659,26 +1691,11 @@ mod tests {
             }
         }
         assert!(!engine.matrix_cache.is_empty());
-
-        let store = crate::save::ZarrSaveStore::create(dir.path())
-            .unwrap()
-            .subgroup(&format!(
-                "tensor/{}",
-                save_group_name(&c2_name(&k_res.algebra()))
-            ))
-            .unwrap();
-        for n in 0..=nn {
-            for s in 0..=ss {
-                let b = Bidegree::n_s(n, s);
-                assert!(
-                    store
-                        .read(SaveKind::TensorDifferential, b)
-                        .unwrap()
-                        .is_none(),
-                    "δ_Q out of {b} was saved"
-                );
-            }
-        }
+        // Where `tensor_delta_matrices_persist_to_disk` finds its group.
+        assert!(
+            !dir.path().join("tensor").exists(),
+            "a tensor save group was created"
+        );
     }
 
     /// Two modules with the same name share a save group, so the fingerprint in each payload must

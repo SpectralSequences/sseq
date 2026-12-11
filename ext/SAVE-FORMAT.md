@@ -29,8 +29,9 @@ names: no `/`, and not starting with `__`. A module's name becomes its group nam
 percent-encoded byte by byte, so that distinct names get distinct groups that are directory names
 on every platform, even ignoring case: every byte outside `[a-z0-9._-]` is encoded with uppercase
 hex digits, and so are a leading `_`, a trailing `.` and the first letter of a Windows device name
-such as `con` or `nul.txt`. The empty name becomes `%`. An encoding longer than 200 bytes is cut
-to a prefix followed by `%h` and the 16 lowercase hex digits of the name's FNV-1a hash.
+such as `con` or `nul.txt`. The empty name becomes `%`. An encoding longer than 200 bytes keeps
+its longest prefix of at most 182 bytes that does not split a `%XX` escape, followed by `%h` and the
+16 lowercase hex digits of the name's FNV-1a hash.
 
 Each file is written to a temporary `{key}.{pid}.{n}.tmp` beside it and renamed into place, so an
 interrupted write leaves the old file intact. Nothing reads the temporary files, and one left by a

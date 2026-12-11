@@ -409,8 +409,10 @@ impl<const U: bool, A: MuAlgebra<U>> MuFreeModuleHomomorphism<U, MuFreeModule<U,
         #[allow(clippy::needless_range_loop)]
         for i in 0..source_dim {
             let output = self.output(t + self.degree_shift, i);
+            // An output stored before later generators of its degree were added is shorter than
+            // the target; the missing coefficients are zero.
             #[allow(clippy::needless_range_loop)]
-            for j in 0..target_dim {
+            for j in 0..target_dim.min(output.len().saturating_sub(offset)) {
                 result[j][i] = output.entry(offset + j);
             }
         }
