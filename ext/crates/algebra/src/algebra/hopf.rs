@@ -8,7 +8,7 @@ use fp::{
     vector::FpVector,
 };
 
-use crate::algebra::{Algebra, Bialgebra};
+use crate::algebra::Bialgebra;
 
 /// The Hopf antipode $\chi\colon A \to A$ of a connected graded bialgebra, computed generically and
 /// memoised.
@@ -215,7 +215,7 @@ mod tests {
     use fp::prime::TWO;
 
     use super::*;
-    use crate::algebra::{AdemAlgebra, MilnorAlgebra};
+    use crate::algebra::{AdemAlgebra, Algebra, MilnorAlgebra};
 
     /// Over the Adem basis `Sq²Sq¹` decomposes into two factors, so its coproduct depends on the
     /// order they are multiplied in: `Δ(Sq²Sq¹) = Δ(Sq²)Δ(Sq¹)` has the term `Sq²Sq¹ ⊗ 1`, where
