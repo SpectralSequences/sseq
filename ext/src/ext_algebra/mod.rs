@@ -390,6 +390,17 @@ impl<CC: FreeChainComplex> ExtModule<CC> {
         self.cup.as_ref()
     }
 
+    /// Computes the [`cohomology`](Self::cohomology) at each of `bidegrees`, in parallel, for the
+    /// lookups that follow to read. Each bidegree is independent and the differential's own caches
+    /// are shared; a bidegree out of the computed range is skipped.
+    pub fn precompute_cohomology(&self, bidegrees: Vec<Bidegree>) {
+        use maybe_rayon::prelude::*;
+
+        bidegrees.into_maybe_par_iter().for_each(|b| {
+            self.cohomology(b);
+        });
+    }
+
     /// The dimension of the cohomology at `b`:
     /// $\mathrm{gens}(b) - \mathrm{rank}\,\delta_{\text{out}}(b) - \mathrm{rank}\,\delta_{\text{in}}(b)$.
     ///

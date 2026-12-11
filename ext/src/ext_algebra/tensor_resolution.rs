@@ -324,6 +324,13 @@ where
         }
     }
 
+    /// This differential without its save group: `δ_Q` is neither read from nor written to the
+    /// resolution's save, for a run that will not open it again.
+    pub fn without_save(mut self) -> Self {
+        self.save_dir = SaveDirectory::None;
+        self
+    }
+
     /// The prime of the $k$-resolution.
     fn prime(&self) -> ValidPrime {
         self.resolution.prime()
@@ -475,16 +482,28 @@ where
         let module_src = self.resolution.module(src_s);
         let internal_shift = tgt_t - src_t;
 
-        // Row lookup: (generator degree, generator index) → its first row (α = 0). The α rows for a
+        // The generators (d_i, i) of P_{src_s}, each with its first row (α = 0). The α rows for a
         // generator are contiguous by construction of `cochain_basis`.
-        let mut row_base: HashMap<(i32, usize), usize> = HashMap::new();
-        for (r, &(d_i, i, alpha)) in rows.iter().enumerate() {
-            if alpha == 0 {
-                row_base.insert((d_i, i), r);
-            }
-        }
+        let row_gens: Vec<(i32, usize, usize)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.2 == 0)
+            .map(|(r, &(d_i, i, _))| (d_i, i, r))
+            .collect();
 
-        for (c, &(e_l, l, gamma)) in cols.iter().enumerate() {
+        // The columns of one generator z_l are contiguous too, γ = 0, 1, …. The image of z_l and
+        // each χ(a_{li}) depend only on l, so they are computed once per generator and then acted
+        // on every m_γ.
+        let mut c0 = 0;
+        while c0 < cols.len() {
+            let (e_l, l, _) = cols[c0];
+            let mut c1 = c0;
+            while c1 < cols.len() && (cols[c1].0, cols[c1].1) == (e_l, l) {
+                c1 += 1;
+            }
+            let group = c0..c1;
+            c0 = c1;
+
             let img_deg = e_l - internal_shift; // degree of the image in P_{src_s}
             if img_deg < 0 {
                 continue;
@@ -498,8 +517,9 @@ where
             img.extend_len(module_src.dimension(img_deg));
             let gamma_deg = tgt_t - e_l; // |m_γ|
 
-            // For each P_{src_s}-generator (d_i, i): extract a_{li}, act χ(a_{li}) on m_γ, scatter.
-            for (&(d_i, i), &base) in &row_base {
+            // For each P_{src_s}-generator (d_i, i): extract a_{li}, act χ(a_{li}) on every m_γ,
+            // scatter.
+            for &(d_i, i, base) in &row_gens {
                 let op_deg = img_deg - d_i;
                 if op_deg < 0 {
                     continue;
@@ -510,46 +530,45 @@ where
                 }
                 // a_{li} = block of the image at generator (d_i, i), as an algebra element.
                 let offset = module_src.generator_offset(img_deg, d_i, i);
-                let mut a_li = FpVector::new(p, width);
-                for q in 0..width {
-                    let v = img.entry(offset + q);
-                    if v != 0 {
-                        a_li.add_basis_element(q, v);
-                    }
-                }
+                let a_li = img.slice(offset, offset + width);
                 if a_li.is_zero() {
                     continue;
                 }
-                // χ(a_{li}) · m_γ  ∈ M_{src_t - d_i}.  (`op_deg == 0` forces `src_t - d_i ==
+                // χ(a_{li}), or the scalar c of a_{li} = c·1. Some module actions (e.g.
+                // `RealProjectiveSpace`) short-circuit the identity operation `op_degree == 0` and
+                // would drop that term, so it is applied directly. Only the cup product reaches it
+                // (a minimal `P` has no degree-0 differential component), and this component is
+                // exactly what `hom_k` reads.
+                let chi: Vec<(usize, u32)> = if op_deg == 0 {
+                    Vec::new()
+                } else {
+                    self.antipode
+                        .apply_element(op_deg, a_li.to_owned())
+                        .iter_nonzero()
+                        .collect()
+                };
+                // χ(a_{li}) · m_γ ∈ M_{src_t - d_i}. (`op_deg == 0` forces `src_t - d_i ==
                 // gamma_deg`, so both branches write into the same graded piece.)
                 let mut acted = FpVector::new(p, module_dimension(&*self.module, src_t - d_i));
-                if op_deg == 0 {
-                    // a_{li} = c·1, so χ(a_{li}) m_γ = c·m_γ. Do this directly: some module actions
-                    // (e.g. `RealProjectiveSpace`) short-circuit the identity operation
-                    // `op_degree == 0` and would drop this term. Only the cup product reaches here
-                    // (a minimal `P` has no degree-0 differential component), and this component
-                    // is exactly what `hom_k` reads.
-                    acted.add_basis_element(gamma, a_li.entry(0));
-                } else {
-                    let chi = self.antipode.apply_element(op_deg, a_li);
-                    for (op_idx, coeff) in chi.iter_nonzero() {
-                        self.module.act_on_basis(
-                            acted.as_slice_mut(),
-                            coeff,
-                            op_deg,
-                            op_idx,
-                            gamma_deg,
-                            gamma,
-                        );
+                for (gamma, c) in group.clone().enumerate() {
+                    debug_assert_eq!(cols[c].2, gamma);
+                    acted.set_to_zero();
+                    if op_deg == 0 {
+                        acted.add_basis_element(gamma, a_li.entry(0));
+                    } else {
+                        for &(op_idx, coeff) in &chi {
+                            self.module.act_on_basis(
+                                acted.as_slice_mut(),
+                                coeff,
+                                op_deg,
+                                op_idx,
+                                gamma_deg,
+                                gamma,
+                            );
+                        }
                     }
-                }
-                if acted.is_zero() {
-                    continue;
-                }
-                // Entry for each (i, α): coefficient of m_α.
-                for alpha in 0..acted.len() {
-                    let v = acted.entry(alpha);
-                    if v != 0 {
+                    // Entry for each (i, α): coefficient of m_α.
+                    for (alpha, v) in acted.iter_nonzero() {
                         matrix.row_mut(base + alpha).add_basis_element(c, v);
                     }
                 }
@@ -1605,6 +1624,63 @@ mod tests {
         );
     }
 
+    /// A differential [`without_save`](TensorResolutionDifferential::without_save) computes the
+    /// same cohomology and leaves no `δ_Q` in the resolution's save.
+    #[test]
+    fn tensor_delta_without_save_writes_nothing() {
+        let (nn, ss) = (10, 6);
+        let t_max = nn + ss;
+        let dir = tempfile::tempdir().unwrap();
+        let k_res = Arc::new(
+            construct_standard::<false, _, _>("S_2", Some(dir.path().to_owned())).unwrap(),
+        );
+        k_res.compute_through_bidegree(Bidegree::s_t(ss + 1, t_max));
+        k_res.algebra().compute_basis(t_max + 1);
+        let direct = Arc::new(construct_standard::<false, _, _>("C2", None).unwrap());
+        direct.compute_through_stem(Bidegree::n_s(nn, ss));
+
+        let engine = Arc::new(
+            TensorResolutionDifferential::new(
+                Arc::clone(&k_res),
+                finite_module(&k_res.algebra(), "C2", t_max),
+            )
+            .without_save(),
+        );
+        let ext = ExtModule::over_unit(Arc::new(ExtAlgebra::new(Arc::clone(&k_res))))
+            .with_differential(Arc::clone(&engine) as Arc<dyn ExtDifferential>);
+        for n in 0..=nn {
+            for s in 0..=ss {
+                let b = Bidegree::n_s(n, s);
+                assert_eq!(
+                    ext.cohomology_dimension(b),
+                    Some(direct.number_of_gens_in_bidegree(b)),
+                    "Ext(C2, k) mismatch at {b:?}",
+                );
+            }
+        }
+        assert!(!engine.matrix_cache.is_empty());
+
+        let store = crate::save::ZarrSaveStore::create(dir.path())
+            .unwrap()
+            .subgroup(&format!(
+                "tensor/{}",
+                save_group_name(&c2_name(&k_res.algebra()))
+            ))
+            .unwrap();
+        for n in 0..=nn {
+            for s in 0..=ss {
+                let b = Bidegree::n_s(n, s);
+                assert!(
+                    store
+                        .read(SaveKind::TensorDifferential, b)
+                        .unwrap()
+                        .is_none(),
+                    "δ_Q out of {b} was saved"
+                );
+            }
+        }
+    }
+
     /// Two modules with the same name share a save group, so the fingerprint in each payload must
     /// reject the matrices of the other, even when they also agree in dimension.
     #[test]
@@ -1720,6 +1796,12 @@ mod tests {
         let rp = Arc::new(RealProjectiveSpace::new(k_res.algebra(), 1, None, false));
         rp.compute_basis(t_max);
         let alg = tensor_resolution_ext(Arc::new(ExtAlgebra::new(Arc::clone(&k_res))), rp);
+        // Every bidegree at once, in parallel; the checks below read what this cached.
+        alg.precompute_cohomology(
+            (0..=nn)
+                .flat_map(|n| (0..=ss).map(move |s| Bidegree::n_s(n, s)))
+                .collect(),
+        );
 
         // Direct resolution of the infinite module RP^∞ (non-nassau; resolves degreewise).
         let direct = Arc::new(construct_standard::<false, _, _>("RP_inf", None).unwrap());
