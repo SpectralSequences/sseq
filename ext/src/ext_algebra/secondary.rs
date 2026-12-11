@@ -192,11 +192,20 @@ where
 
     /// Build the secondary layer over `module`, sharing an existing secondary layer over its ring.
     ///
-    /// Panics if `algebra` is not built on `module`'s ring.
+    /// # Panics
+    ///
+    /// If `algebra` is not built on `module`'s ring, or if `module` carries a differential. Its
+    /// classes must be the generators of its resolution, which must be minimal; for the untwisted
+    /// tensor resolution use
+    /// [`TensorResolutionSecondary`](super::tensor_resolution::TensorResolutionSecondary).
     pub fn new(module: Arc<ExtModule<CC>>, algebra: Arc<SecondaryExtAlgebra<CC>>) -> Self {
         assert!(
             Arc::ptr_eq(module.algebra(), algebra.algebra()),
             "the secondary ring layer must be built on the module's ring"
+        );
+        assert!(
+            module.differential().is_none(),
+            "SecondaryExtModule needs a module whose classes are its resolution's generators"
         );
         let lift = if module.is_unit() {
             Arc::clone(algebra.lift())
