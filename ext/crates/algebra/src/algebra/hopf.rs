@@ -240,22 +240,20 @@ mod tests {
         };
         let (sq3, sq2sq1) = (idx(&[3]), idx(&[2, 1]));
 
-        let terms =
-            FullCoproduct::new(Arc::clone(&algebra)).terms(AlgebraBasisElement::new(3, sq2sq1));
-        let mut terms: Vec<(i32, usize, i32, usize)> = terms
-            .iter()
-            .map(|(l, r)| (l.degree(), l.idx(), r.degree(), r.idx()))
-            .collect();
+        let mut terms = FullCoproduct::new(Arc::clone(&algebra))
+            .terms(AlgebraBasisElement::new(3, sq2sq1))
+            .to_vec();
         terms.sort();
+        let b = AlgebraBasisElement::new;
         let mut expected = vec![
-            (0, 0, 3, sq2sq1),
-            (1, 0, 2, 0),
-            (2, 0, 1, 0),
-            (3, sq2sq1, 0, 0),
+            (b(0, 0), b(3, sq2sq1)),
+            (b(1, 0), b(2, 0)),
+            (b(2, 0), b(1, 0)),
+            (b(3, sq2sq1), b(0, 0)),
         ];
         expected.sort();
         assert_eq!(terms, expected);
-        assert!(!terms.contains(&(3, sq3, 0, 0)));
+        assert!(!terms.contains(&(b(3, sq3), b(0, 0))));
     }
 
     /// χ fixes the primitive degree-1 generator, and χ² = id since `A` is cocommutative.
