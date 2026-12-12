@@ -4,6 +4,7 @@ use fp::{
     prime::ValidPrime,
     vector::{FpSlice, FpSliceMut},
 };
+use sseq::coordinates::MultiDegreeGenerator;
 
 use crate::algebra::Algebra;
 
@@ -39,19 +40,17 @@ pub trait Comodule: std::fmt::Display + Send + Sync + 'static {
     /// The dimension in `degree`.
     fn dimension(&self, degree: i32) -> usize;
 
-    /// The name of a basis element.
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String;
+    /// The name of the basis element `x`.
+    fn basis_element_to_string(&self, x: MultiDegreeGenerator<1>) -> String;
 
-    /// Adds `coeff` times the image of basis element `idx` of `degree` under the operation
-    /// `(op_degree, op_index)` to `result`, which lives in degree `degree - op_degree`.
+    /// Adds `coeff` times the image of the basis element `x` under the basis operation `op` to
+    /// `result`, which lives in degree `x.t() - op.t()`.
     fn act_on_basis(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        degree: i32,
-        idx: usize,
+        op: MultiDegreeGenerator<1>,
+        x: MultiDegreeGenerator<1>,
     );
 
     /// The prime.
@@ -64,19 +63,19 @@ pub trait Comodule: std::fmt::Display + Send + Sync + 'static {
         None
     }
 
-    /// [`Self::act_on_basis`] on a general element of `degree`.
+    /// [`Self::act_on_basis`] on a general element `input` of `degree`.
     fn act(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
+        op: MultiDegreeGenerator<1>,
         degree: i32,
         input: FpSlice,
     ) {
         let p = self.prime();
         for (i, v) in input.iter_nonzero() {
-            self.act_on_basis(result.copy(), coeff * v % p, op_degree, op_index, degree, i);
+            let x = MultiDegreeGenerator::new(degree, i);
+            self.act_on_basis(result.copy(), coeff * v % p, op, x);
         }
     }
 }
