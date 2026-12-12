@@ -1,0 +1,170 @@
+//! Typed basis elements and elements of algebras and modules, so that neither can stand in for the other.
+
+use std::fmt::{self, Display, Formatter};
+
+use fp::{
+    prime::ValidPrime,
+    vector::{FpSlice, FpSliceMut, FpVector},
+};
+use sseq::coordinates::{MultiDegree, MultiDegreeElement, MultiDegreeGenerator};
+
+/// Defines a basis-element newtype around [`MultiDegreeGenerator<1>`].
+macro_rules! basis_element {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+        #[repr(transparent)]
+        pub struct $name(MultiDegreeGenerator<1>);
+
+        impl $name {
+            /// The basis element of index `idx` in `degree`.
+            pub fn new(degree: i32, idx: usize) -> Self {
+                Self(MultiDegreeGenerator::new(degree, idx))
+            }
+
+            /// The degree.
+            pub fn degree(self) -> i32 {
+                self.0.t()
+            }
+
+            /// The index in the basis of its degree.
+            pub fn idx(self) -> usize {
+                self.0.idx()
+            }
+
+            /// The untyped degree and index.
+            pub fn generator(self) -> MultiDegreeGenerator<1> {
+                self.0
+            }
+        }
+
+        impl From<MultiDegreeGenerator<1>> for $name {
+            fn from(g: MultiDegreeGenerator<1>) -> Self {
+                Self(g)
+            }
+        }
+
+        impl Display for $name {
+            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+                write!(f, "({}, {})", self.degree(), self.idx())
+            }
+        }
+    };
+}
+
+/// Defines an element newtype, a degree with a vector over the basis of that degree, whose basis
+/// elements are `$basis`.
+macro_rules! element {
+    ($(#[$doc:meta])* $name:ident, $basis:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct $name {
+            degree: i32,
+            vec: FpVector,
+        }
+
+        impl $name {
+            /// The element of `degree` with coordinates `vec`.
+            pub fn new(degree: i32, vec: FpVector) -> Self {
+                Self { degree, vec }
+            }
+
+            /// Zero in `degree`, whose basis has `dimension` elements.
+            pub fn zero(p: ValidPrime, degree: i32, dimension: usize) -> Self {
+                Self::new(degree, FpVector::new(p, dimension))
+            }
+
+            /// The basis element `b`, in a degree whose basis has `dimension` elements.
+            pub fn basis(p: ValidPrime, b: $basis, dimension: usize) -> Self {
+                let mut x = Self::zero(p, b.degree(), dimension);
+                x.vec.add_basis_element(b.idx(), 1);
+                x
+            }
+
+            /// The degree.
+            pub fn degree(&self) -> i32 {
+                self.degree
+            }
+
+            /// The coordinates.
+            pub fn vec(&self) -> FpSlice<'_> {
+                self.vec.as_slice()
+            }
+
+            /// The coordinates, mutably.
+            pub fn vec_mut(&mut self) -> FpSliceMut<'_> {
+                self.vec.as_slice_mut()
+            }
+
+            /// The coordinates, by value.
+            pub fn into_vec(self) -> FpVector {
+                self.vec
+            }
+
+            /// The basis elements with nonzero coefficient, with their coefficients.
+            pub fn terms(&self) -> impl Iterator<Item = ($basis, u32)> + '_ {
+                self.vec
+                    .iter_nonzero()
+                    .map(|(i, c)| ($basis::new(self.degree, i), c))
+            }
+        }
+
+        impl From<MultiDegreeElement<1>> for $name {
+            fn from(x: MultiDegreeElement<1>) -> Self {
+                Self::new(x.t(), x.into_vec())
+            }
+        }
+
+        impl From<$name> for MultiDegreeElement<1> {
+            fn from(x: $name) -> Self {
+                MultiDegreeElement::new(MultiDegree::new([x.degree]), x.vec)
+            }
+        }
+    };
+}
+
+basis_element!(
+    /// A basis element of an algebra, such as an operation acting on a module.
+    AlgebraBasisElement
+);
+
+basis_element!(
+    /// A basis element of a module, or of a comodule presented as one.
+    ModuleBasisElement
+);
+
+element!(
+    /// An element of an algebra.
+    AlgebraElement,
+    AlgebraBasisElement
+);
+
+element!(
+    /// An element of a module, or of a comodule presented as one.
+    ModuleElement,
+    ModuleBasisElement
+);
+
+#[cfg(test)]
+mod tests {
+    use fp::prime::TWO;
+
+    use super::*;
+
+    /// An element round-trips through `MultiDegreeElement`, and lists its terms as basis elements.
+    #[test]
+    fn element_terms_and_round_trip() {
+        let mut x = AlgebraElement::basis(TWO, AlgebraBasisElement::new(3, 1), 4);
+        x.vec_mut().add_basis_element(3, 1);
+        let terms: Vec<_> = x.terms().collect();
+        assert_eq!(
+            terms,
+            [
+                (AlgebraBasisElement::new(3, 1), 1),
+                (AlgebraBasisElement::new(3, 3), 1)
+            ]
+        );
+        let y: MultiDegreeElement<1> = x.clone().into();
+        assert_eq!(AlgebraElement::from(y), x);
+    }
+}

@@ -2,14 +2,15 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use crate::{
+    algebra::Bialgebra,
+    element::{AlgebraBasisElement, AlgebraElement},
+};
 use dashmap::DashMap;
 use fp::{
     prime::{Prime, ValidPrime},
     vector::FpVector,
 };
-use sseq::coordinates::MultiDegreeGenerator;
-
-use crate::algebra::Bialgebra;
 
 /// The Hopf antipode $\chi\colon A \to A$ of a connected graded bialgebra, computed generically and
 /// memoised.
@@ -25,7 +26,7 @@ use crate::algebra::Bialgebra;
 pub struct Antipode<A: Bialgebra> {
     algebra: Arc<A>,
     /// A basis element → its $\chi$, as a vector over the algebra basis in its degree.
-    cache: DashMap<MultiDegreeGenerator<1>, FpVector>,
+    cache: DashMap<AlgebraBasisElement, FpVector>,
 }
 
 impl<A: Bialgebra> Antipode<A> {
@@ -51,10 +52,23 @@ impl<A: Bialgebra> Antipode<A> {
         self.algebra.prime()
     }
 
-    /// $\chi$ of the basis element `x`, as a vector over the algebra basis in its degree. Requires
-    /// the algebra basis computed through that degree.
-    pub fn apply(&self, x: MultiDegreeGenerator<1>) -> FpVector {
-        let (degree, idx) = (x.t(), x.idx());
+    /// $\chi$ of the basis element `x`. Requires the algebra basis computed through its degree.
+    pub fn apply(&self, x: AlgebraBasisElement) -> AlgebraElement {
+        AlgebraElement::new(x.degree(), self.apply_vec(x))
+    }
+
+    /// $\chi$ of a general element `x` (the linear extension).
+    pub fn apply_element(&self, x: &AlgebraElement) -> AlgebraElement {
+        let mut out = AlgebraElement::zero(self.prime(), x.degree(), x.vec().len());
+        for (b, coeff) in x.terms() {
+            out.vec_mut().add(self.apply_vec(b).as_slice(), coeff);
+        }
+        out
+    }
+
+    /// [`Self::apply`], as coordinates.
+    fn apply_vec(&self, x: AlgebraBasisElement) -> FpVector {
+        let (degree, idx) = (x.degree(), x.idx());
         if degree == 0 {
             let mut v = FpVector::new(self.prime(), self.algebra.dimension(0));
             v.add_basis_element(idx, 1);
@@ -75,7 +89,7 @@ impl<A: Bialgebra> Antipode<A> {
             acc.add_basis_element(0, 1);
             let mut acc_deg = 0;
             for &(a_deg, a_idx) in &atoms {
-                let chi_atom = self.apply(MultiDegreeGenerator::new(a_deg, a_idx));
+                let chi_atom = self.apply_vec(AlgebraBasisElement::new(a_deg, a_idx));
                 let out_deg = acc_deg + a_deg;
                 let mut next = FpVector::new(self.prime(), self.algebra.dimension(out_deg));
                 for (l_idx, l_coeff) in acc.iter_nonzero() {
@@ -101,8 +115,8 @@ impl<A: Bialgebra> Antipode<A> {
 
     /// $\chi$ of a single [`decompose`](Bialgebra::decompose) atom, via the recursion
     /// $\chi(g) = g + \sum_{\text{mid}} \chi(g_{(1)}) g_{(2)}$ over its coproduct.
-    fn apply_atom(&self, x: MultiDegreeGenerator<1>) -> FpVector {
-        let (degree, idx) = (x.t(), x.idx());
+    fn apply_atom(&self, x: AlgebraBasisElement) -> FpVector {
+        let (degree, idx) = (x.degree(), x.idx());
         let mut result = FpVector::new(self.prime(), self.algebra.dimension(degree));
         result.add_basis_element(idx, 1);
         for (l_deg, l_idx, r_deg, r_idx) in self.algebra.coproduct(degree, idx) {
@@ -110,7 +124,7 @@ impl<A: Bialgebra> Antipode<A> {
             if l_deg == 0 || l_deg == degree {
                 continue;
             }
-            let chi_left = self.apply(MultiDegreeGenerator::new(l_deg, l_idx));
+            let chi_left = self.apply_vec(AlgebraBasisElement::new(l_deg, l_idx));
             for (j, coeff) in chi_left.iter_nonzero() {
                 self.algebra.multiply_basis_elements(
                     result.as_slice_mut(),
@@ -124,23 +138,10 @@ impl<A: Bialgebra> Antipode<A> {
         }
         result
     }
-
-    /// $\chi$ of a general algebra element `elt` of degree `degree` (linear extension).
-    pub fn apply_element(&self, degree: i32, elt: FpVector) -> FpVector {
-        let mut out = FpVector::new(self.prime(), self.algebra.dimension(degree));
-        for (idx, coeff) in elt.iter_nonzero() {
-            out.as_slice_mut().add(
-                self.apply(MultiDegreeGenerator::new(degree, idx))
-                    .as_slice(),
-                coeff,
-            );
-        }
-        out
-    }
 }
 
 /// A term $x_{(1)} \otimes x_{(2)}$ of a coproduct, as its two basis elements.
-pub type CoproductTerm = (MultiDegreeGenerator<1>, MultiDegreeGenerator<1>);
+pub type CoproductTerm = (AlgebraBasisElement, AlgebraBasisElement);
 
 /// The full coproduct $\Delta(x) = \sum_{(x)} x_{(1)} \otimes x_{(2)}$ of a basis element,
 /// memoised.
@@ -153,7 +154,7 @@ pub type CoproductTerm = (MultiDegreeGenerator<1>, MultiDegreeGenerator<1>);
 pub struct FullCoproduct<A: Bialgebra> {
     algebra: Arc<A>,
     /// A basis element → the terms of its coproduct.
-    cache: DashMap<MultiDegreeGenerator<1>, Arc<[CoproductTerm]>>,
+    cache: DashMap<AlgebraBasisElement, Arc<[CoproductTerm]>>,
 }
 
 impl<A: Bialgebra> FullCoproduct<A> {
@@ -167,11 +168,11 @@ impl<A: Bialgebra> FullCoproduct<A> {
 
     /// $\Delta$ of the basis element `x`, as its terms $x_{(1)} \otimes x_{(2)}$. Requires the
     /// algebra basis computed through the degree of `x`.
-    pub fn terms(&self, x: MultiDegreeGenerator<1>) -> Arc<[CoproductTerm]> {
-        let (degree, idx) = (x.t(), x.idx());
+    pub fn terms(&self, x: AlgebraBasisElement) -> Arc<[CoproductTerm]> {
+        let (degree, idx) = (x.degree(), x.idx());
         if degree == 0 {
             // Δ(1) = 1 ⊗ 1 (the unit is grouplike).
-            let one = MultiDegreeGenerator::new(0, 0);
+            let one = AlgebraBasisElement::new(0, 0);
             return Arc::new([(one, one)]);
         }
         if let Some(v) = self.cache.get(&x) {
@@ -209,8 +210,8 @@ impl<A: Bialgebra> FullCoproduct<A> {
             .filter(|&(_, c)| c % p.as_u32() != 0)
             .map(|((ld, li, rd, ri), _)| {
                 (
-                    MultiDegreeGenerator::new(ld, li),
-                    MultiDegreeGenerator::new(rd, ri),
+                    AlgebraBasisElement::new(ld, li),
+                    AlgebraBasisElement::new(rd, ri),
                 )
             })
             .collect();
@@ -240,10 +241,10 @@ mod tests {
         let (sq3, sq2sq1) = (idx(&[3]), idx(&[2, 1]));
 
         let terms =
-            FullCoproduct::new(Arc::clone(&algebra)).terms(MultiDegreeGenerator::new(3, sq2sq1));
+            FullCoproduct::new(Arc::clone(&algebra)).terms(AlgebraBasisElement::new(3, sq2sq1));
         let mut terms: Vec<(i32, usize, i32, usize)> = terms
             .iter()
-            .map(|(l, r)| (l.t(), l.idx(), r.t(), r.idx()))
+            .map(|(l, r)| (l.degree(), l.idx(), r.degree(), r.idx()))
             .collect();
         terms.sort();
         let mut expected = vec![
@@ -265,21 +266,18 @@ mod tests {
         algebra.compute_basis(max + 1);
         let chi = Antipode::new(Arc::clone(&algebra));
         assert_eq!(algebra.dimension(1), 1);
-        let mut deg1 = FpVector::new(TWO, 1);
-        deg1.add_basis_element(0, 1);
+        let sq1 = AlgebraBasisElement::new(1, 0);
         assert_eq!(
-            chi.apply(MultiDegreeGenerator::new(1, 0)),
-            deg1,
+            chi.apply(sq1),
+            AlgebraElement::basis(TWO, sq1, 1),
             "χ fixes the primitive degree-1 generator"
         );
 
         for degree in 0..=max {
             for idx in 0..algebra.dimension(degree) {
-                let chi_x = chi.apply(MultiDegreeGenerator::new(degree, idx));
-                let chi_chi_x = chi.apply_element(degree, chi_x);
-                let mut x = FpVector::new(TWO, algebra.dimension(degree));
-                x.add_basis_element(idx, 1);
-                assert_eq!(chi_chi_x, x, "χ² = id at degree {degree}, idx {idx}");
+                let b = AlgebraBasisElement::new(degree, idx);
+                let x = AlgebraElement::basis(TWO, b, algebra.dimension(degree));
+                assert_eq!(chi.apply_element(&chi.apply(b)), x, "χ² = id at {b}");
             }
         }
     }
@@ -294,17 +292,16 @@ mod tests {
             for idx in 0..algebra.dimension(degree) {
                 let mut acc = FpVector::new(TWO, algebra.dimension(degree));
                 for &(l, r) in coproduct
-                    .terms(MultiDegreeGenerator::new(degree, idx))
+                    .terms(AlgebraBasisElement::new(degree, idx))
                     .iter()
                 {
-                    let chi_left = chi.apply(l);
-                    for (j, coeff) in chi_left.iter_nonzero() {
+                    for (j, coeff) in chi.apply(l).terms() {
                         algebra.multiply_basis_elements(
                             acc.as_slice_mut(),
                             coeff,
-                            l.t(),
-                            j,
-                            r.t(),
+                            j.degree(),
+                            j.idx(),
+                            r.degree(),
                             r.idx(),
                         );
                     }
