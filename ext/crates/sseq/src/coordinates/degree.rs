@@ -66,6 +66,21 @@ impl<const N: usize> From<[i32; N]> for MultiDegree<N> {
     }
 }
 
+/// A single grading is an `i32`, so a bare degree converts into a `MultiDegree<1>`, as in
+/// `MultiDegreeGenerator::<1>::new(degree, idx)`.
+impl From<i32> for MultiDegree<1> {
+    fn from(t: i32) -> Self {
+        Self { coords: [t] }
+    }
+}
+
+/// The degree of a `MultiDegree<1>`, also [`MultiDegree::t`].
+impl From<MultiDegree<1>> for i32 {
+    fn from(d: MultiDegree<1>) -> Self {
+        d.coords[0]
+    }
+}
+
 impl<const N: usize> From<MultiDegree<N>> for [i32; N] {
     fn from(d: MultiDegree<N>) -> [i32; N] {
         d.coords
