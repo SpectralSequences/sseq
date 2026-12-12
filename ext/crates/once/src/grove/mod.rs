@@ -1,9 +1,9 @@
 mod block;
-mod zeroed;
+mod zeroable;
 
 use std::ops::{Index, IndexMut};
 
-pub(crate) use zeroed::{ZeroedGrove, ZeroedTwoEndedGrove};
+pub(crate) use zeroable::{ZeroableGrove, ZeroableTwoEndedGrove};
 
 use crate::write_once::WriteOnce;
 
@@ -46,7 +46,7 @@ use crate::write_once::WriteOnce;
 /// assert_sync::<once::Grove<std::sync::MutexGuard<'static, i32>>>();
 /// ```
 #[repr(transparent)]
-pub struct Grove<T>(ZeroedGrove<WriteOnce<T>>);
+pub struct Grove<T>(ZeroableGrove<WriteOnce<T>>);
 
 impl<T> Grove<T> {
     /// Creates a new empty `Grove`.
@@ -59,7 +59,7 @@ impl<T> Grove<T> {
     /// let grove = Grove::<i32>::new();
     /// ```
     pub fn new() -> Self {
-        Self(ZeroedGrove::new())
+        Self(ZeroableGrove::new())
     }
 
     /// Creates a `Grove` from a `Vec`.
@@ -484,7 +484,7 @@ impl<T> IndexMut<usize> for Grove<T> {
 /// assert_eq!(grove.range(), -5..6);
 /// ```
 #[repr(transparent)]
-pub struct TwoEndedGrove<T>(ZeroedTwoEndedGrove<WriteOnce<T>>);
+pub struct TwoEndedGrove<T>(ZeroableTwoEndedGrove<WriteOnce<T>>);
 
 impl<T> TwoEndedGrove<T> {
     /// Creates a new empty `TwoEndedGrove`.
@@ -497,7 +497,7 @@ impl<T> TwoEndedGrove<T> {
     /// let grove = TwoEndedGrove::<i32>::new();
     /// ```
     pub fn new() -> Self {
-        Self(ZeroedTwoEndedGrove::new())
+        Self(ZeroableTwoEndedGrove::new())
     }
 
     /// Inserts a value at the specified index.

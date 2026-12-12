@@ -1,7 +1,7 @@
 use std::mem::ManuallyDrop;
 
 use crate::{
-    grove::{TwoEndedGrove, ZeroedTwoEndedGrove},
+    grove::{TwoEndedGrove, ZeroableTwoEndedGrove},
     std_or_loom::Zeroable,
 };
 
@@ -16,7 +16,7 @@ use crate::{
 /// There are two types of nodes in the trie:
 ///
 /// 1. **Inner Nodes**: These nodes contain child nodes and are used for all dimensions except the
-///    last one. Each inner node is a [`ZeroedTwoEndedGrove`] of child `Node`s, allowing for
+///    last one. Each inner node is a [`ZeroableTwoEndedGrove`] of child `Node`s, allowing for
 ///    efficient storage of sparse child nodes. A child exists, empty, from the moment its block is
 ///    allocated, so threads that reach the same child find the same node and none is ever created
 ///    twice.
@@ -46,7 +46,7 @@ use crate::{
 /// drop glue. Unions don't know what they contain, and so can't know which drop implementation to
 /// run. We delegate the responsibility of dropping the node to the `KdTrie`, using `drop_level`.
 pub(super) union Node<V> {
-    inner: ManuallyDrop<ZeroedTwoEndedGrove<Self>>,
+    inner: ManuallyDrop<ZeroableTwoEndedGrove<Self>>,
     leaf: ManuallyDrop<TwoEndedGrove<V>>,
 }
 
@@ -56,7 +56,7 @@ impl<V> Node<V> {
     /// An inner node contains child nodes and is used for all dimensions except the last one.
     pub(super) fn new_inner() -> Self {
         Self {
-            inner: ManuallyDrop::new(ZeroedTwoEndedGrove::new()),
+            inner: ManuallyDrop::new(ZeroableTwoEndedGrove::new()),
         }
     }
 
@@ -195,7 +195,7 @@ impl<V> Node<V> {
     /// # Safety
     ///
     /// Can only be called on an inner node.
-    pub(super) unsafe fn inner(&self) -> &ZeroedTwoEndedGrove<Self> {
+    pub(super) unsafe fn inner(&self) -> &ZeroableTwoEndedGrove<Self> {
         unsafe { &self.inner }
     }
 
@@ -260,18 +260,18 @@ impl<V> Node<V> {
 
 // SAFETY: the bounds require zero bytes to be valid for both variants, so an all-zero node is an
 // empty inner node and an empty leaf at once (`TwoEndedGrove` is a transparent
-// `ZeroedTwoEndedGrove`).
+// `ZeroableTwoEndedGrove`).
 #[cfg(not(loom))]
 unsafe impl<V> Zeroable for Node<V>
 where
-    ZeroedTwoEndedGrove<Self>: Zeroable,
-    ZeroedTwoEndedGrove<crate::write_once::WriteOnce<V>>: Zeroable,
+    ZeroableTwoEndedGrove<Self>: Zeroable,
+    ZeroableTwoEndedGrove<crate::write_once::WriteOnce<V>>: Zeroable,
 {
 }
 
 // SAFETY: `zeroed` builds the inner variant, which reads as an empty leaf too: `Block`,
-// `ZeroedGrove` and `ZeroedTwoEndedGrove` are `repr(C)`, `TwoEndedGrove` is a transparent
-// `ZeroedTwoEndedGrove`, and no field's layout depends on the element type.
+// `ZeroableGrove` and `ZeroableTwoEndedGrove` are `repr(C)`, `TwoEndedGrove` is a transparent
+// `ZeroableTwoEndedGrove`, and no field's layout depends on the element type.
 #[cfg(loom)]
 unsafe impl<V> Zeroable for Node<V> {
     fn zeroed() -> Self {

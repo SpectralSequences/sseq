@@ -16,15 +16,15 @@ const MAX_NUM_BLOCKS: usize = 32;
 /// An element exists from the moment the block holding it is allocated, as the value whose bytes
 /// are all zero. [`Self::entry`] touches an index, allocating its block if needed, so threads that
 /// race to touch the same index all get the same element and nothing is created twice. Elements are
-/// then filled through their own shared methods: a [`Grove`] is a `ZeroedGrove` of [`WriteOnce`]
-/// cells, and a trie node holds its children in a [`ZeroedTwoEndedGrove`] of nodes.
+/// then filled through their own shared methods: a [`Grove`] is a `ZeroableGrove` of [`WriteOnce`]
+/// cells, and a trie node holds its children in a [`ZeroableTwoEndedGrove`] of nodes.
 ///
 /// [`Grove`]: super::Grove
 /// [`WriteOnce`]: crate::write_once::WriteOnce
 ///
 /// # Implementation Details
 ///
-/// `ZeroedGrove` uses a series of fixed-size blocks to store elements. Each block's size is a power
+/// `ZeroableGrove` uses a series of fixed-size blocks to store elements. Each block's size is a power
 /// of 2, and the block number determines its size. This approach allows for efficient memory usage
 /// while still supporting large indices without allocating memory for all intermediate elements. We
 /// use distinct lazily-allocated blocks to avoid any reallocation, which would invalidate pointers
@@ -38,14 +38,14 @@ const MAX_NUM_BLOCKS: usize = 32;
 // impl.
 #[cfg_attr(loom, repr(C))]
 #[cfg_attr(not(loom), derive(Zeroable), zeroable(bound = ""))]
-pub(crate) struct ZeroedGrove<E> {
+pub(crate) struct ZeroableGrove<E> {
     blocks: [Block<E>; MAX_NUM_BLOCKS],
     /// One past the highest index touched.
     max: AtomicUsize,
 }
 
-impl<E: Zeroable> ZeroedGrove<E> {
-    /// Creates a `ZeroedGrove` that is zero everywhere.
+impl<E: Zeroable> ZeroableGrove<E> {
+    /// Creates a `ZeroableGrove` that is zero everywhere.
     pub fn new() -> Self {
         Self {
             blocks: std::array::from_fn(|_| Block::new()),
@@ -134,30 +134,30 @@ impl<E: Zeroable> ZeroedGrove<E> {
     }
 }
 
-impl<E: Zeroable> Default for ZeroedGrove<E> {
+impl<E: Zeroable> Default for ZeroableGrove<E> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<E: std::fmt::Debug + Zeroable> std::fmt::Debug for ZeroedGrove<E> {
+impl<E: std::fmt::Debug + Zeroable> std::fmt::Debug for ZeroableGrove<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map().entries(self.entries()).finish()
     }
 }
 
-/// A [`ZeroedGrove`] indexed by every `i32`, keeping the range of indices touched.
+/// A [`ZeroableGrove`] indexed by every `i32`, keeping the range of indices touched.
 ///
-/// It holds one `ZeroedGrove` for non-negative indices and one for negative indices. Every field is
-/// zero when nothing has been touched, so an all-zero `ZeroedTwoEndedGrove` is empty; this is what
+/// It holds one `ZeroableGrove` for non-negative indices and one for negative indices. Every field is
+/// zero when nothing has been touched, so an all-zero `ZeroableTwoEndedGrove` is empty; this is what
 /// lets a trie node hold its children in place.
 // `repr(C)` so that an empty trie node reads as either variant under loom; see `Node`'s `Zeroable`
 // impl.
 #[cfg_attr(loom, repr(C))]
 #[cfg_attr(not(loom), derive(Zeroable), zeroable(bound = ""))]
-pub(crate) struct ZeroedTwoEndedGrove<E> {
-    non_neg: ZeroedGrove<E>,
-    neg: ZeroedGrove<E>,
+pub(crate) struct ZeroableTwoEndedGrove<E> {
+    non_neg: ZeroableGrove<E>,
+    neg: ZeroableGrove<E>,
     /// The least index touched, encoded by [`MIN_KEY`].
     min: AtomicU32,
     /// One past the greatest index touched, encoded by [`MAX_KEY`].
@@ -182,12 +182,12 @@ fn decode(stored: u32, key: i32) -> i32 {
     stored as i32 ^ key
 }
 
-impl<E: Zeroable> ZeroedTwoEndedGrove<E> {
-    /// Creates a `ZeroedTwoEndedGrove` that is zero everywhere.
+impl<E: Zeroable> ZeroableTwoEndedGrove<E> {
+    /// Creates a `ZeroableTwoEndedGrove` that is zero everywhere.
     pub fn new() -> Self {
         Self {
-            non_neg: ZeroedGrove::new(),
-            neg: ZeroedGrove::new(),
+            non_neg: ZeroableGrove::new(),
+            neg: ZeroableGrove::new(),
             min: AtomicU32::new(0),
             max: AtomicU32::new(0),
         }
@@ -208,7 +208,7 @@ impl<E: Zeroable> ZeroedTwoEndedGrove<E> {
 
     /// The element at `idx`, or `None` if its block was never allocated.
     ///
-    /// See [`ZeroedGrove::get_entry`].
+    /// See [`ZeroableGrove::get_entry`].
     pub fn get_entry(&self, idx: i32) -> Option<&E> {
         if idx >= 0 {
             self.non_neg.get_entry(idx as usize)
@@ -253,13 +253,13 @@ impl<E: Zeroable> ZeroedTwoEndedGrove<E> {
     }
 }
 
-impl<E: Zeroable> Default for ZeroedTwoEndedGrove<E> {
+impl<E: Zeroable> Default for ZeroableTwoEndedGrove<E> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<E: std::fmt::Debug + Zeroable> std::fmt::Debug for ZeroedTwoEndedGrove<E> {
+impl<E: std::fmt::Debug + Zeroable> std::fmt::Debug for ZeroableTwoEndedGrove<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map().entries(self.entries()).finish()
     }
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn test_locate() {
-        let vec = ZeroedGrove::<WriteOnce<i32>>::new();
+        let vec = ZeroableGrove::<WriteOnce<i32>>::new();
         assert_eq!(vec.locate(0), (0, 0));
         assert_eq!(vec.locate(1), (1, 0));
         assert_eq!(vec.locate(2), (1, 1));
@@ -328,7 +328,7 @@ mod tests {
     fn test_zeroed_grove_concurrent_entry() {
         use std::{sync::atomic::AtomicUsize, thread};
 
-        let grove = ZeroedGrove::<AtomicUsize>::new();
+        let grove = ZeroableGrove::<AtomicUsize>::new();
         let num_threads = crate::test_utils::num_threads();
         let len = crate::test_utils::values_per_thread();
         thread::scope(|s| {
