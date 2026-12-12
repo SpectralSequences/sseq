@@ -8,39 +8,47 @@ use fp::{
 };
 use sseq::coordinates::{MultiDegree, MultiDegreeElement, MultiDegreeGenerator};
 
-/// Defines a basis-element newtype around [`MultiDegreeGenerator<1>`].
+/// Defines a basis-element type, a degree with an index, convertible to and from
+/// [`MultiDegreeGenerator<1>`].
+///
+/// The two fields are stored directly rather than as a `MultiDegreeGenerator<1>`, whose degree is
+/// an array: a struct holding an array is passed through memory, while this one is passed in two
+/// registers, as the loose pair it replaces was. Fields in this order make the derived order the
+/// one by degree, then index.
 macro_rules! basis_element {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        #[repr(transparent)]
-        pub struct $name(MultiDegreeGenerator<1>);
+        pub struct $name {
+            degree: i32,
+            idx: usize,
+        }
 
         impl $name {
             /// The basis element of index `idx` in `degree`.
             pub fn new(degree: i32, idx: usize) -> Self {
-                Self(MultiDegreeGenerator::new(degree, idx))
+                Self { degree, idx }
             }
 
             /// The degree.
             pub fn degree(self) -> i32 {
-                self.0.t()
+                self.degree
             }
 
             /// The index in the basis of its degree.
             pub fn idx(self) -> usize {
-                self.0.idx()
+                self.idx
             }
 
             /// The untyped degree and index.
             pub fn generator(self) -> MultiDegreeGenerator<1> {
-                self.0
+                MultiDegreeGenerator::new(self.degree, self.idx)
             }
         }
 
         impl From<MultiDegreeGenerator<1>> for $name {
             fn from(g: MultiDegreeGenerator<1>) -> Self {
-                Self(g)
+                Self::new(g.t(), g.idx())
             }
         }
 
