@@ -1,18 +1,17 @@
 use std::io;
 
 use anyhow::anyhow;
-use fp::{
-    prime::ValidPrime,
-    vector::{FpSlice, FpSliceMut},
-};
+use fp::{prime::ValidPrime, vector::FpSliceMut};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
     algebra::{
-        AdemAlgebra, Algebra, Bialgebra, GeneratedAlgebra, MilnorAlgebra, UnstableAlgebra,
+        AdemAlgebra, Algebra, Bialgebra, CoproductTerm, GeneratedAlgebra, MilnorAlgebra,
+        UnstableAlgebra,
         milnor_algebra::{MilnorProfile, SteenrodKind},
     },
+    element::{AlgebraBasisElement, AlgebraElementRef},
     pair_algebra::PairAlgebra,
 };
 
@@ -257,10 +256,8 @@ impl PairAlgebra for AdemAlgebra {
         &self,
         _result: &mut Self::Element,
         _coeff: u32,
-        _r_degree: i32,
-        _r_idx: usize,
-        _s_degree: i32,
-        _s_idx: usize,
+        _r: AlgebraBasisElement,
+        _s: AlgebraBasisElement,
     ) {
         unimplemented!()
     }
@@ -269,8 +266,7 @@ impl PairAlgebra for AdemAlgebra {
         &self,
         _result: FpSliceMut,
         _coeff: u32,
-        _r_degree: i32,
-        _r: FpSlice,
+        _r: AlgebraElementRef<'_>,
         _s_degree: i32,
         _s: &Self::Element,
     ) {
@@ -300,9 +296,9 @@ impl PairAlgebra for SteenrodAlgebra {
     dispatch_steenrod! {
         fn p_tilde(&self) -> usize;
         fn new_pair_element(&self, degree: i32) -> Self::Element;
-        fn sigma_multiply_basis(&self, result: &mut Self::Element, coeff: u32, r_degree: i32, r_idx: usize, s_degree: i32, s_idx: usize);
-        fn sigma_multiply(&self, result: &mut Self::Element, coeff: u32, r_degree: i32, r: FpSlice, s_degree: i32, s: FpSlice);
-        fn a_multiply(&self, result: FpSliceMut, coeff: u32, r_degree: i32, r: FpSlice, s_degree: i32, s: &Self::Element);
+        fn sigma_multiply_basis(&self, result: &mut Self::Element, coeff: u32, r: AlgebraBasisElement, s: AlgebraBasisElement);
+        fn sigma_multiply(&self, result: &mut Self::Element, coeff: u32, r: AlgebraElementRef<'_>, s: AlgebraElementRef<'_>);
+        fn a_multiply(&self, result: FpSliceMut, coeff: u32, r: AlgebraElementRef<'_>, s_degree: i32, s: &Self::Element);
         fn element_to_bytes(&self, elt: &Self::Element, buffer: &mut impl io::Write) -> io::Result<()>;
         fn element_from_bytes(&self, degree: i32, buffer: &mut impl io::Read) -> io::Result<Self::Element>;
     }
@@ -417,7 +413,10 @@ mod tests {
         assert_eq!(algebra.kind(), SteenrodKind::ReducedPowers);
         // There is no Bockstein, so nothing below `P^1`.
         assert_eq!(algebra.basis_element_from_string("b"), None);
-        assert_eq!(algebra.basis_element_from_string("P1"), Some((4, 0)));
+        assert_eq!(
+            algebra.basis_element_from_string("P1"),
+            Some(AlgebraBasisElement::new(4, 0))
+        );
     }
 
     #[test]

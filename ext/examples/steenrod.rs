@@ -3,9 +3,12 @@ use std::{
     sync::Arc,
 };
 
-use algebra::module::{
-    Module,
-    homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
+use algebra::{
+    element::ModuleElementRef,
+    module::{
+        Module,
+        homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
+    },
 };
 use ext::{
     chain_complex::{AugmentedChainComplex, BoundedChainComplex, ChainComplex, FreeChainComplex},
@@ -159,12 +162,15 @@ fn main() -> anyhow::Result<()> {
 
                     if let Some(m) = &prev_map {
                         let dx = d_res.output(t, j);
-                        m.apply(result.as_slice_mut(), 1, t, dx.as_slice());
+                        m.apply(
+                            result.as_slice_mut(),
+                            1,
+                            ModuleElementRef::new(t, dx.as_slice()),
+                        );
                     }
                     assert!(d_target.apply_quasi_inverse(
                         output_matrix.row_mut(j),
-                        t,
-                        result.as_slice(),
+                        ModuleElementRef::new(t, result.as_slice()),
                     ));
 
                     result.set_to_zero();
@@ -196,9 +202,12 @@ fn main() -> anyhow::Result<()> {
 mod sum_module {
     use std::sync::Arc;
 
-    use algebra::module::{
-        Module, ZeroModule,
-        block_structure::{BlockStructure, GeneratorBasisEltPair},
+    use algebra::{
+        element::{AlgebraBasisElement, ModuleBasisElement},
+        module::{
+            Module, ZeroModule,
+            block_structure::{BlockStructure, GeneratorBasisEltPair},
+        },
     };
     use bivec::BiVec;
     use fp::vector::FpSliceMut;
@@ -287,12 +296,11 @@ mod sum_module {
             &self,
             mut result: FpSliceMut,
             coeff: u32,
-            op_degree: i32,
-            op_index: usize,
-            mod_degree: i32,
-            mod_index: usize,
+            op: AlgebraBasisElement,
+            x: ModuleBasisElement,
         ) {
-            let target_degree = mod_degree + op_degree;
+            let (mod_degree, mod_index) = (x.degree(), x.idx());
+            let target_degree = mod_degree + op.degree();
             let GeneratorBasisEltPair {
                 generator_index: module_num,
                 basis_index,
@@ -305,20 +313,20 @@ mod sum_module {
             module.act_on_basis(
                 result.slice_mut(range.start, range.end),
                 coeff,
-                op_degree,
-                op_index,
-                mod_degree,
-                *basis_index,
+                op,
+                ModuleBasisElement::new(mod_degree, *basis_index),
             );
         }
 
-        fn basis_element_to_string(&self, degree: i32, index: usize) -> String {
+        fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+            let degree = x.degree();
             let GeneratorBasisEltPair {
                 generator_index: module_num,
                 basis_index,
                 ..
-            } = self.block_structures[degree].index_to_generator_basis_elt(index);
-            self.modules[*module_num].basis_element_to_string(degree, *basis_index)
+            } = self.block_structures[degree].index_to_generator_basis_elt(x.idx());
+            self.modules[*module_num]
+                .basis_element_to_string(ModuleBasisElement::new(degree, *basis_index))
         }
 
         fn max_degree(&self) -> Option<i32> {
@@ -386,12 +394,13 @@ mod tensor_product_chain_complex {
 
     use algebra::{
         Algebra, Bialgebra,
+        element::{ModuleBasisElement, ModuleElementRef},
         module::{Module, TensorModule, ZeroModule, homomorphism::ModuleHomomorphism},
     };
     use ext::chain_complex::ChainComplex;
     use fp::{
         matrix::AugmentedMatrix,
-        vector::{FpSlice, FpSliceMut, FpVector},
+        vector::{FpSliceMut, FpVector},
     };
     use once::OnceBiVec;
     use sseq::coordinates::Bidegree;
@@ -629,9 +638,9 @@ mod tensor_product_chain_complex {
             &self,
             mut result: FpSliceMut,
             coeff: u32,
-            degree: i32,
-            input_idx: usize,
+            x: ModuleBasisElement,
         ) {
+            let (degree, input_idx) = (x.degree(), x.idx());
             // Source is of the form ⊕_i L_i ⊗ R_(s - i). This i indexes the s degree. First figure out
             // which i this belongs to.
             let left_s = self.source.get_module_num(degree, input_idx);
@@ -644,7 +653,8 @@ mod tensor_product_chain_complex {
 
             // Now redefine L = L_i, R = R_(degree - i). Then L ⊗ R is itself a sum of terms of
             // the form L_i ⊗ R_(degree - i), where we are now summing over the t degree.
-            let left_t = source_module.seek_module_num(degree, inner_index);
+            let left_t =
+                source_module.seek_module_num(ModuleBasisElement::new(degree, inner_index));
             let right_t = degree - left_t;
 
             let inner_index = inner_index - source_module.offset(degree, left_t);
@@ -666,7 +676,11 @@ mod tensor_product_chain_complex {
                 );
                 self.right_cc
                     .differential(right_s as i32)
-                    .apply_to_basis_element(result, coeff, right_t, right_index);
+                    .apply_to_basis_element(
+                        result,
+                        coeff,
+                        ModuleBasisElement::new(right_t, right_index),
+                    );
             }
 
             // Now calculate d (x) 1
@@ -679,7 +693,11 @@ mod tensor_product_chain_complex {
                 let mut dl = FpVector::new(self.prime(), target_module.left.dimension(left_t));
                 self.left_cc
                     .differential(left_s as i32)
-                    .apply_to_basis_element(dl.as_slice_mut(), coeff, left_t, left_index);
+                    .apply_to_basis_element(
+                        dl.as_slice_mut(),
+                        coeff,
+                        ModuleBasisElement::new(left_t, left_index),
+                    );
                 for i in 0..dl.len() {
                     result.add_basis_element(
                         target_offset + i * target_right_dim + right_index,
@@ -694,8 +712,9 @@ mod tensor_product_chain_complex {
                 .extend(degree, |i| self.calculate_quasi_inverse(i));
         }
 
-        fn apply_quasi_inverse(&self, mut result: FpSliceMut, degree: i32, input: FpSlice) -> bool {
-            let qis = &self.quasi_inverses[degree];
+        fn apply_quasi_inverse(&self, mut result: FpSliceMut, input: ModuleElementRef<'_>) -> bool {
+            let qis = &self.quasi_inverses[input.degree()];
+            let input = input.vec();
             assert_eq!(input.len(), qis.len());
 
             for (i, x) in input.iter_nonzero() {
@@ -766,7 +785,11 @@ mod tensor_product_chain_complex {
                     for ri in 0..source_right_dim {
                         self.right_cc
                             .differential(self.source_s - s)
-                            .apply_to_basis_element(result.as_slice_mut(), 1, right_t, ri);
+                            .apply_to_basis_element(
+                                result.as_slice_mut(),
+                                1,
+                                ModuleBasisElement::new(right_t, ri),
+                            );
                         for li in 0..source_left_dim {
                             let mut row = matrix.row_mut(row_count + li * source_right_dim + ri);
                             row.slice_mut(
@@ -802,8 +825,7 @@ mod tensor_product_chain_complex {
                         self.left_cc.differential(s).apply_to_basis_element(
                             result.as_slice_mut(),
                             1,
-                            left_t,
-                            li,
+                            ModuleBasisElement::new(left_t, li),
                         );
                         for ri in 0..source_right_dim {
                             let mut row = matrix.row_mut(row_count);

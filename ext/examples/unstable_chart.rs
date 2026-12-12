@@ -77,8 +77,11 @@ fn main() -> anyhow::Result<()> {
         let sseq = res.to_sseq();
         let products = products
             .iter()
-            .map(|(name, op_deg, op_idx)| {
-                (name.clone(), res.filtration_one_products(*op_deg, *op_idx))
+            .map(|(name, op)| {
+                (
+                    name.clone(),
+                    res.filtration_one_products(op.degree(), op.idx()),
+                )
             })
             .collect::<Vec<_>>();
 

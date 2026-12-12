@@ -52,23 +52,34 @@ macro_rules! basis_element {
     };
 }
 
-/// Defines an element newtype, a degree with a vector over the basis of that degree, whose basis
-/// elements are `$basis`.
+/// Defines an element type, a degree with coordinates over the basis of that degree, whose basis
+/// elements are `$basis`. The coordinates are owned (`FpVector`, the default) or borrowed
+/// (`FpSlice`, through the `$ref` alias), so callers holding a slice need not copy it.
 macro_rules! element {
-    ($(#[$doc:meta])* $name:ident, $basis:ident) => {
+    ($(#[$doc:meta])* $name:ident, $(#[$ref_doc:meta])* $ref:ident, $basis:ident) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub struct $name {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub struct $name<V = FpVector> {
             degree: i32,
-            vec: FpVector,
+            vec: V,
         }
 
-        impl $name {
+        $(#[$ref_doc])*
+        pub type $ref<'a> = $name<FpSlice<'a>>;
+
+        impl<V> $name<V> {
             /// The element of `degree` with coordinates `vec`.
-            pub fn new(degree: i32, vec: FpVector) -> Self {
+            pub fn new(degree: i32, vec: V) -> Self {
                 Self { degree, vec }
             }
 
+            /// The degree.
+            pub fn degree(&self) -> i32 {
+                self.degree
+            }
+        }
+
+        impl $name {
             /// Zero in `degree`, whose basis has `dimension` elements.
             pub fn zero(p: ValidPrime, degree: i32, dimension: usize) -> Self {
                 Self::new(degree, FpVector::new(p, dimension))
@@ -79,11 +90,6 @@ macro_rules! element {
                 let mut x = Self::zero(p, b.degree(), dimension);
                 x.vec.add_basis_element(b.idx(), 1);
                 x
-            }
-
-            /// The degree.
-            pub fn degree(&self) -> i32 {
-                self.degree
             }
 
             /// The coordinates.
@@ -101,11 +107,34 @@ macro_rules! element {
                 self.vec
             }
 
+            /// A borrowed view.
+            pub fn view(&self) -> $ref<'_> {
+                $name::new(self.degree, self.vec.as_slice())
+            }
+
             /// The basis elements with nonzero coefficient, with their coefficients.
             pub fn terms(&self) -> impl Iterator<Item = ($basis, u32)> + '_ {
+                self.view().terms()
+            }
+        }
+
+        impl<'a> $name<FpSlice<'a>> {
+            /// The coordinates.
+            pub fn vec(self) -> FpSlice<'a> {
+                self.vec
+            }
+
+            /// The basis elements with nonzero coefficient, with their coefficients.
+            pub fn terms(self) -> impl Iterator<Item = ($basis, u32)> + 'a {
+                let degree = self.degree;
                 self.vec
                     .iter_nonzero()
-                    .map(|(i, c)| ($basis::new(self.degree, i), c))
+                    .map(move |(i, c)| ($basis::new(degree, i), c))
+            }
+
+            /// An owned copy.
+            pub fn to_owned(self) -> $name {
+                $name::new(self.degree, self.vec.to_owned())
             }
         }
 
@@ -136,12 +165,16 @@ basis_element!(
 element!(
     /// An element of an algebra.
     AlgebraElement,
+    /// An element of an algebra with borrowed coordinates.
+    AlgebraElementRef,
     AlgebraBasisElement
 );
 
 element!(
     /// An element of a module, or of a comodule presented as one.
     ModuleElement,
+    /// An element of a module with borrowed coordinates.
+    ModuleElementRef,
     ModuleBasisElement
 );
 

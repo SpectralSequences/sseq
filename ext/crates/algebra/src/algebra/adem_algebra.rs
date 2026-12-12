@@ -15,9 +15,12 @@ use rustc_hash::FxHashMap as HashMap;
 
 #[cfg(doc)]
 use crate::algebra::SteenrodAlgebra;
-use crate::algebra::{
-    Algebra, Bialgebra, GeneratedAlgebra, UnstableAlgebra,
-    combinatorics::{self, MAX_TAU},
+use crate::{
+    algebra::{
+        Algebra, Bialgebra, CoproductTerm, GeneratedAlgebra, UnstableAlgebra,
+        combinatorics::{self, MAX_TAU},
+    },
+    element::AlgebraBasisElement,
 };
 
 /// An Adem basis element for the Steenrod algebra.
@@ -176,7 +179,7 @@ impl Algebra for AdemAlgebra {
         self.p
     }
 
-    fn default_filtration_one_products(&self) -> Vec<(String, i32, usize)> {
+    fn default_filtration_one_products(&self) -> Vec<(String, AlgebraBasisElement)> {
         let mut products = Vec::with_capacity(4);
         let max_degree = if self.generic {
             products.push((
@@ -218,7 +221,10 @@ impl Algebra for AdemAlgebra {
         self.compute_basis(max_degree);
         products
             .into_iter()
-            .map(|(name, b)| (name, b.degree, self.basis_element_to_index(&b)))
+            .map(|(name, b)| {
+                let idx = self.basis_element_to_index(&b);
+                (name, AlgebraBasisElement::new(b.degree, idx))
+            })
             .collect()
     }
 
@@ -250,27 +256,17 @@ impl Algebra for AdemAlgebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
     ) {
-        self.multiply_inner(
-            result,
-            coeff,
-            r_degree,
-            r_index,
-            s_degree,
-            s_index,
-            i32::MAX,
-        );
+        self.multiply_inner(result, coeff, r, s, i32::MAX);
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        format!("{}", self.basis_element_from_index(degree, idx))
+    fn basis_element_to_string(&self, b: AlgebraBasisElement) -> String {
+        format!("{}", self.basis_element_from_index(b))
     }
 
-    fn basis_element_from_string(&self, mut elt: &str) -> Option<(i32, usize)> {
+    fn basis_element_from_string(&self, mut elt: &str) -> Option<AlgebraBasisElement> {
         use nom::{Parser, sequence::preceded};
 
         use crate::steenrod_parser::{digits, p_or_sq};
@@ -307,12 +303,13 @@ impl Algebra for AdemAlgebra {
             degree,
             p_or_sq: self.generic,
         })
-        .map(|idx| (degree, idx))
+        .map(|idx| AlgebraBasisElement::new(degree, idx))
     }
 }
 
 impl GeneratedAlgebra for AdemAlgebra {
-    fn generator_to_string(&self, degree: i32, _idx: usize) -> String {
+    fn generator_to_string(&self, b: AlgebraBasisElement) -> String {
+        let degree = b.degree();
         if self.generic {
             if degree == 1 {
                 "b".to_string()
@@ -324,14 +321,14 @@ impl GeneratedAlgebra for AdemAlgebra {
         }
     }
 
-    fn generators(&self, degree: i32) -> Vec<usize> {
+    fn generators(&self, degree: i32) -> Vec<AlgebraBasisElement> {
         let p = self.prime();
         if degree <= 0 {
             return vec![];
         }
         if self.generic {
             if degree == 1 {
-                return vec![0];
+                return vec![AlgebraBasisElement::new(1, 0)];
             }
             // Test if degree is q*p^k.
             let mut temp_degree = degree as u32;
@@ -351,7 +348,7 @@ impl GeneratedAlgebra for AdemAlgebra {
                 ps: vec![degree as u32 / (2 * p - 2)],
                 p_or_sq: self.prime() != 2,
             });
-            vec![idx]
+            vec![AlgebraBasisElement::new(degree, idx)]
         } else {
             // I guess we're assuming here that not generic ==> p == 2. There's probably tons of places we assume that though.
             if degree.count_ones() != 1 {
@@ -363,28 +360,31 @@ impl GeneratedAlgebra for AdemAlgebra {
                 ps: vec![degree as u32],
                 p_or_sq: self.prime() != 2,
             });
-            vec![idx]
+            vec![AlgebraBasisElement::new(degree, idx)]
         }
     }
 
     fn decompose_basis_element(
         &self,
-        degree: i32,
-        idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))> {
+        b: AlgebraBasisElement,
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)> {
         if self.generic {
-            self.decompose_basis_element_generic(degree, idx)
+            self.decompose_basis_element_generic(b.degree(), b.idx())
         } else {
-            self.decompose_basis_element_2(degree, idx)
+            self.decompose_basis_element_2(b.degree(), b.idx())
         }
     }
 
     /// We return Adem relations $b^2 = 0$, $P^i P^j = \cdots$ for $i < pj$, and $P^i b P^j = \cdots$ for $i < pj + 1$. It suffices to check these because
     /// they generate all relations.
-    fn generating_relations(&self, degree: i32) -> Vec<Vec<(u32, (i32, usize), (i32, usize))>> {
+    fn generating_relations(
+        &self,
+        degree: i32,
+    ) -> Vec<Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)>> {
         if self.generic && degree == 2 {
             // beta^2 = 0 is an edge case
-            return vec![vec![(1, (1, 0), (1, 0))]];
+            let beta = AlgebraBasisElement::new(1, 0);
+            return vec![vec![(1, beta, beta)]];
         }
 
         let p = self.prime();
@@ -419,7 +419,11 @@ impl GeneratedAlgebra for AdemAlgebra {
                         bocksteins: e1 | (e2 << 1),
                         p_or_sq: self.prime() != 2,
                     });
-                    relation.push((c, (degree, idx), (0, 0)));
+                    relation.push((
+                        c,
+                        AlgebraBasisElement::new(degree, idx),
+                        AlgebraBasisElement::new(0, 0),
+                    ));
                 }
             }
             result.push(relation);
@@ -443,21 +447,11 @@ impl UnstableAlgebra for AdemAlgebra {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
         excess: i32,
     ) {
-        self.multiply_inner(
-            result.copy(),
-            coeff,
-            r_degree,
-            r_index,
-            s_degree,
-            s_index,
-            excess,
-        );
+        self.multiply_inner(result.copy(), coeff, r, s, excess);
     }
 }
 // static void AdemAlgebra__initializeFields(AdemAlgebraInternal *algebra, uint p, bool generic, bool unstable);
@@ -641,8 +635,9 @@ impl AdemAlgebra {
             });
     }
 
-    pub fn basis_element_from_index(&self, degree: i32, idx: usize) -> &AdemBasisElement {
-        &self.basis_table[degree as usize][idx]
+    /// The Adem monomial of the basis element `b`.
+    pub fn basis_element_from_index(&self, b: AlgebraBasisElement) -> &AdemBasisElement {
+        &self.basis_table[b.degree() as usize][b.idx()]
     }
 
     pub fn try_basis_element_to_index(&self, elt: &AdemBasisElement) -> Option<usize> {
@@ -712,7 +707,7 @@ impl AdemAlgebra {
     ) -> FpVector {
         let output_dimension = self.dimension(n);
         let mut result = FpVector::new(self.prime(), output_dimension);
-        let cur_basis_elt = self.basis_element_from_index(n - x, idx);
+        let cur_basis_elt = self.basis_element_from_index(AlgebraBasisElement::new(n - x, idx));
         let x = x as u32;
         let mut working_elt = cur_basis_elt.clone();
 
@@ -816,7 +811,9 @@ impl AdemAlgebra {
 
         // If x is just \beta, this is super easy.
         if x == 1 {
-            let mut elt = self.basis_element_from_index(n - 1, idx).clone();
+            let mut elt = self
+                .basis_element_from_index(AlgebraBasisElement::new(n - 1, idx))
+                .clone();
             if elt.bocksteins & 1 == 0 {
                 elt.bocksteins |= 1;
                 elt.degree += 1;
@@ -830,7 +827,9 @@ impl AdemAlgebra {
         if x & 1 != 0 {
             let rest_reduced = &self.multiplication_table[n as usize - 1][x as usize - 1][idx];
             for (id, coef) in rest_reduced.iter().enumerate() {
-                let mut elt = self.basis_element_from_index(n - 1, id).clone();
+                let mut elt = self
+                    .basis_element_from_index(AlgebraBasisElement::new(n - 1, id))
+                    .clone();
                 // We dispose of all terms with a leading Bockstein
                 if elt.bocksteins & 1 == 0 {
                     elt.bocksteins |= 1;
@@ -845,7 +844,7 @@ impl AdemAlgebra {
         // Now there is no Bockstein. We first check if the result is already admissible.
         let i: u32 = x / 2;
         let mut working_elt = self
-            .basis_element_from_index(n - (q * i as i32), idx)
+            .basis_element_from_index(AlgebraBasisElement::new(n - (q * i as i32), idx))
             .clone();
 
         let b: u32 = working_elt.bocksteins & 1;
@@ -931,16 +930,19 @@ impl AdemAlgebra {
         result
     }
 
+    /// Adds `coeff` times the product `r * s` to `result`, computed as in
+    /// [`UnstableAlgebra::multiply_basis_elements_unstable`] with excess `excess` (`i32::MAX` for
+    /// the stable product).
     pub fn multiply_inner(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
         excess: i32,
     ) {
+        let (r_degree, r_index) = (r.degree(), r.idx());
+        let (s_degree, s_index) = (s.degree(), s.idx());
         if coeff == 0 {
             return;
         }
@@ -954,8 +956,8 @@ impl AdemAlgebra {
             result.add_basis_element(r_index, coeff);
             return;
         }
-        let r = self.basis_element_from_index(r_degree, r_index);
-        let s = self.basis_element_from_index(s_degree, s_index);
+        let r = self.basis_element_from_index(r);
+        let s = self.basis_element_from_index(s);
         let mut monomial = AdemBasisElement {
             degree: r.degree + s.degree,
             bocksteins: 0,
@@ -1084,7 +1086,8 @@ impl AdemAlgebra {
         };
 
         for (it_idx, _value) in reduced_tail.iter_nonzero() {
-            let cur_tail_basis_elt = self.basis_element_from_index(tail_degree, it_idx);
+            let cur_tail_basis_elt =
+                self.basis_element_from_index(AlgebraBasisElement::new(tail_degree, it_idx));
             new_monomial.ps.truncate(idx);
             new_monomial.ps.extend_from_slice(&cur_tail_basis_elt.ps);
             self.make_mono_admissible_2(
@@ -1149,7 +1152,8 @@ impl AdemAlgebra {
         };
 
         for (it_idx, it_value) in reduced_tail.iter_nonzero() {
-            let cur_tail_basis_elt = self.basis_element_from_index(tail_degree, it_idx);
+            let cur_tail_basis_elt =
+                self.basis_element_from_index(AlgebraBasisElement::new(tail_degree, it_idx));
             new_monomial.ps.truncate(idx);
             new_monomial.ps.extend_from_slice(&cur_tail_basis_elt.ps);
             new_monomial.bocksteins = monomial.bocksteins & ((1 << idx) - 1);
@@ -1171,8 +1175,8 @@ impl AdemAlgebra {
         &self,
         degree: i32,
         idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))> {
-        let b = self.basis_element_from_index(degree, idx);
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)> {
+        let b = self.basis_element_from_index(AlgebraBasisElement::new(degree, idx));
         if b.ps.len() > 1 {
             let degree_first = b.ps[0] as i32;
             let degree_rest = b.degree - b.ps[0] as i32;
@@ -1189,7 +1193,11 @@ impl AdemAlgebra {
                 ps: ps_rest,
                 p_or_sq: self.prime() != 2,
             });
-            return vec![(1, (degree_first, idx_first), (degree_rest, idx_rest))];
+            return vec![(
+                1,
+                AlgebraBasisElement::new(degree_first, idx_first),
+                AlgebraBasisElement::new(degree_rest, idx_rest),
+            )];
         }
         let sq = b.ps[0];
         let tz = sq.trailing_zeros();
@@ -1210,16 +1218,11 @@ impl AdemAlgebra {
             p_or_sq: self.prime() != 2,
         });
         let mut out_vec = FpVector::new(fp::prime::TWO, self.dimension(degree));
-        self.multiply_basis_elements(
-            out_vec.as_slice_mut(),
-            1,
-            first_degree,
-            first_idx,
-            second_degree,
-            second_idx,
-        );
+        let first = AlgebraBasisElement::new(first_degree, first_idx);
+        let second = AlgebraBasisElement::new(second_degree, second_idx);
+        self.multiply_basis_elements(out_vec.as_slice_mut(), 1, first, second);
         out_vec.set_entry(idx, 0);
-        let mut result = vec![(1, (first_degree, first_idx), (second_degree, second_idx))];
+        let mut result = vec![(1, first, second)];
         for (i, _v) in out_vec.iter_nonzero() {
             result.extend(self.decompose_basis_element_2(degree, i));
         }
@@ -1230,9 +1233,9 @@ impl AdemAlgebra {
         &self,
         degree: i32,
         idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))> {
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)> {
         let p = self.prime();
-        let b = self.basis_element_from_index(degree, idx);
+        let b = self.basis_element_from_index(AlgebraBasisElement::new(degree, idx));
         let leading_bockstein_idx = 1; // << (b.ps.len());
         if b.bocksteins & leading_bockstein_idx != 0 {
             let mut b_new = b.clone();
@@ -1242,7 +1245,11 @@ impl AdemAlgebra {
             let first_idx = 0;
             let rest_degree = b_new.degree;
             let rest_idx = self.basis_element_to_index(&b_new);
-            return vec![(1, (first_degree, first_idx), (rest_degree, rest_idx))];
+            return vec![(
+                1,
+                AlgebraBasisElement::new(first_degree, first_idx),
+                AlgebraBasisElement::new(rest_degree, rest_idx),
+            )];
         }
         if b.bocksteins != 0 || b.ps.len() != 1 {
             let first_degree = (b.ps[0] * 2 * (p - 1)) as i32;
@@ -1263,7 +1270,11 @@ impl AdemAlgebra {
             };
             let first_idx = self.basis_element_to_index(&first);
             let rest_idx = self.basis_element_to_index(&rest);
-            return vec![(1, (first_degree, first_idx), (rest_degree, rest_idx))];
+            return vec![(
+                1,
+                AlgebraBasisElement::new(first_degree, first_idx),
+                AlgebraBasisElement::new(rest_degree, rest_idx),
+            )];
         }
 
         let sq = b.ps[0];
@@ -1293,23 +1304,14 @@ impl AdemAlgebra {
             p_or_sq: self.prime() != 2,
         });
         let mut out_vec = FpVector::new(p, self.dimension(degree));
-        self.multiply_basis_elements(
-            out_vec.as_slice_mut(),
-            1,
-            first_degree,
-            first_idx,
-            second_degree,
-            second_idx,
-        );
+        let first = AlgebraBasisElement::new(first_degree, first_idx);
+        let second = AlgebraBasisElement::new(second_degree, second_idx);
+        self.multiply_basis_elements(out_vec.as_slice_mut(), 1, first, second);
         let mut result = Vec::new();
         let c = out_vec.entry(idx);
         assert!(c != 0);
         let c_inv = fp::prime::inverse(p, p - c);
-        result.push((
-            ((p - 1) * c_inv) % p,
-            (first_degree, first_idx),
-            (second_degree, second_idx),
-        ));
+        result.push((((p - 1) * c_inv) % p, first, second));
         out_vec.set_entry(idx, 0);
         for (i, v) in out_vec.iter_nonzero() {
             let (c, t1, t2) = self.decompose_basis_element_generic(degree, i)[0];
@@ -1318,12 +1320,12 @@ impl AdemAlgebra {
         result
     }
 
-    /// Return the degree and index of $\beta^e P^x$, or `None` if the element is not present.
-    pub fn try_beps_pn(&self, e: u32, x: u32) -> Option<(i32, usize)> {
+    /// Return the basis element $\beta^e P^x$, or `None` if the element is not present.
+    pub fn try_beps_pn(&self, e: u32, x: u32) -> Option<AlgebraBasisElement> {
         if x == 0 && e == 1 {
-            return Some((1, 0));
+            return Some(AlgebraBasisElement::new(1, 0));
         } else if x == 0 {
-            return Some((0, 0));
+            return Some(AlgebraBasisElement::new(0, 0));
         }
 
         let p = self.prime();
@@ -1335,10 +1337,11 @@ impl AdemAlgebra {
             ps: vec![x],
             p_or_sq: self.prime() != 2,
         })
-        .map(|index| (degree, index))
+        .map(|index| AlgebraBasisElement::new(degree, index))
     }
 
-    pub fn beps_pn(&self, e: u32, x: u32) -> (i32, usize) {
+    /// The basis element $\beta^e P^x$, which must be present.
+    pub fn beps_pn(&self, e: u32, x: u32) -> AlgebraBasisElement {
         self.try_beps_pn(e, x).unwrap()
     }
 }
@@ -1366,20 +1369,21 @@ impl AdemAlgebra {
 }
 
 impl Bialgebra for AdemAlgebra {
-    fn decompose(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize)> {
-        let elt = &self.basis_table[op_deg as usize][op_idx];
+    fn decompose(&self, x: AlgebraBasisElement) -> Vec<AlgebraBasisElement> {
+        let elt = self.basis_element_from_index(x);
+        let beta = AlgebraBasisElement::new(1, 0);
         if self.generic {
-            let mut result: Vec<(i32, usize)> = Vec::with_capacity(elt.ps.len() * 2 + 1);
+            let mut result = Vec::with_capacity(elt.ps.len() * 2 + 1);
             let mut bockstein = elt.bocksteins;
             for item in &elt.ps {
                 if bockstein & 1 == 1 {
-                    result.push((1, 0));
+                    result.push(beta);
                 }
                 bockstein >>= 1;
                 result.push(self.beps_pn(0, *item));
             }
             if bockstein & 1 == 1 {
-                result.push((1, 0));
+                result.push(beta);
             }
             result.reverse();
             result
@@ -1387,32 +1391,30 @@ impl Bialgebra for AdemAlgebra {
             elt.ps
                 .iter()
                 .rev()
-                .map(|i| (*i as i32, 0))
+                .map(|i| AlgebraBasisElement::new(*i as i32, 0))
                 .collect::<Vec<_>>()
         }
     }
 
-    fn coproduct(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize, i32, usize)> {
+    fn coproduct(&self, x: AlgebraBasisElement) -> Vec<CoproductTerm> {
+        let (op_deg, op_idx) = (x.degree(), x.idx());
+        let b = AlgebraBasisElement::new;
         if self.generic {
             if op_deg == 1 {
-                vec![(1, 0, 0, 0), (0, 0, 1, 0)]
+                vec![(b(1, 0), b(0, 0)), (b(0, 0), b(1, 0))]
             } else {
                 let q = self.prime() * 2 - 2;
                 let op_deg = op_deg as u32;
                 assert_eq!(op_deg % q, 0);
 
                 (0..=op_deg / q)
-                    .map(|j| {
-                        let first = self.beps_pn(0, j);
-                        let last = self.beps_pn(0, op_deg / q - j);
-                        (first.0, first.1, last.0, last.1)
-                    })
+                    .map(|j| (self.beps_pn(0, j), self.beps_pn(0, op_deg / q - j)))
                     .collect::<Vec<_>>()
             }
         } else {
             assert_eq!(op_idx, 0);
             (0..=op_deg)
-                .map(|j| (j, 0, op_deg - j, 0))
+                .map(|j| (b(j, 0), b(op_deg - j, 0)))
                 .collect::<Vec<_>>()
         }
     }
@@ -1425,6 +1427,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::element::AlgebraElementRef;
 
     #[rstest(p, max_degree, case(2, 32), case(3, 120))]
     #[trace]
@@ -1438,39 +1441,31 @@ mod tests {
             println!("i : {i}, gens : {gens:?}");
             let mut out_vec = FpVector::new(p, dim);
             for j in 0..dim {
-                if gens.contains(&j) {
+                let b = AlgebraBasisElement::new(i, j);
+                if gens.contains(&b) {
                     continue;
                 }
-                for (coeff, (first_degree, first_idx), (second_degree, second_idx)) in
-                    algebra.decompose_basis_element(i, j)
-                {
+                for (coeff, first, second) in algebra.decompose_basis_element(b) {
                     print!(
                         "{} * {} * {}  +  ",
                         coeff,
-                        algebra.basis_element_to_string(first_degree, first_idx),
-                        algebra.basis_element_to_string(second_degree, second_idx)
+                        algebra.basis_element_to_string(first),
+                        algebra.basis_element_to_string(second)
                     );
-                    algebra.multiply_basis_elements(
-                        out_vec.as_slice_mut(),
-                        coeff,
-                        first_degree,
-                        first_idx,
-                        second_degree,
-                        second_idx,
-                    );
+                    algebra.multiply_basis_elements(out_vec.as_slice_mut(), coeff, first, second);
                 }
                 assert!(
                     out_vec.entry(j) == 1,
                     "{} != {}",
-                    algebra.basis_element_to_string(i, j),
-                    algebra.element_to_string(i, out_vec.as_slice())
+                    algebra.basis_element_to_string(b),
+                    algebra.element_to_string(AlgebraElementRef::new(i, out_vec.as_slice()))
                 );
                 out_vec.set_entry(j, 0);
                 assert!(
                     out_vec.is_zero(),
                     "\n{} != {}",
-                    algebra.basis_element_to_string(i, j),
-                    algebra.element_to_string(i, out_vec.as_slice())
+                    algebra.basis_element_to_string(b),
+                    algebra.element_to_string(AlgebraElementRef::new(i, out_vec.as_slice()))
                 );
             }
         }
@@ -1488,8 +1483,14 @@ mod tests {
             assert!(algebra.try_beps_pn(0, x).is_some());
         }
         // Hard-coded special cases (x == 0).
-        assert_eq!(algebra.try_beps_pn(0, 0), Some((0, 0)));
-        assert_eq!(algebra.try_beps_pn(1, 0), Some((1, 0)));
+        assert_eq!(
+            algebra.try_beps_pn(0, 0),
+            Some(AlgebraBasisElement::new(0, 0))
+        );
+        assert_eq!(
+            algebra.try_beps_pn(1, 0),
+            Some(AlgebraBasisElement::new(1, 0))
+        );
 
         // At p = 2 every Sq^x is admissible, so once its degree is computed the
         // lookup always succeeds: the unrestricted Adem algebra has no genuine
@@ -1502,22 +1503,24 @@ mod tests {
         let algebra = AdemAlgebra::new(p, false);
         algebra.compute_basis(8);
 
-        // Valid (degree, idx) pairs: the non-panicking variant agrees with the
+        let b = AlgebraBasisElement::new;
+
+        // Valid basis elements: the non-panicking variant agrees with the
         // panicking `basis_element_to_string` and returns `Some`.
         for d in 0..=8 {
             for i in 0..algebra.dimension(d) {
                 assert_eq!(
-                    algebra.try_basis_element_to_string(d, i),
-                    Some(algebra.basis_element_to_string(d, i)),
+                    algebra.try_basis_element_to_string(b(d, i)),
+                    Some(algebra.basis_element_to_string(b(d, i))),
                 );
             }
         }
 
         // Negative degree returns `None` rather than panicking.
-        assert_eq!(algebra.try_basis_element_to_string(-1, 0), None);
+        assert_eq!(algebra.try_basis_element_to_string(b(-1, 0)), None);
 
         // Out-of-range index returns `None` rather than panicking (key guard).
-        assert_eq!(algebra.try_basis_element_to_string(1, 999), None);
+        assert_eq!(algebra.try_basis_element_to_string(b(1, 999)), None);
     }
 
     #[test]
@@ -1531,10 +1534,10 @@ mod tests {
 
         // Sanity: valid admissible names round-trip through the canonical string.
         for name in ["Sq1", "Sq2", "Sq2 Sq1"] {
-            let (d, i) = algebra
+            let b = algebra
                 .basis_element_from_string(name)
                 .unwrap_or_else(|| panic!("expected Some for {name}"));
-            assert_eq!(algebra.basis_element_to_string(d, i), name);
+            assert_eq!(algebra.basis_element_to_string(b), name);
         }
 
         // Syntactically-valid names that name no basis element must return `None`
@@ -1560,25 +1563,18 @@ mod tests {
             output_vec.set_scratch_vector_size(output_dim);
             let relations = algebra.generating_relations(i);
             for relation in relations {
-                for (coeff, (deg_1, idx_1), (deg_2, idx_2)) in &relation {
-                    algebra.multiply_basis_elements(
-                        output_vec.as_slice_mut(),
-                        *coeff,
-                        *deg_1,
-                        *idx_1,
-                        *deg_2,
-                        *idx_2,
-                    );
+                for &(coeff, r, s) in &relation {
+                    algebra.multiply_basis_elements(output_vec.as_slice_mut(), coeff, r, s);
                 }
                 if !output_vec.is_zero() {
                     let mut relation_string = String::new();
-                    for (coeff, (deg_1, idx_1), (deg_2, idx_2)) in &relation {
+                    for &(coeff, r, s) in &relation {
                         let _ = write!(
                             relation_string,
                             "{} * {} * {}  +  ",
                             coeff,
-                            algebra.basis_element_to_string(*deg_1, *idx_1),
-                            algebra.basis_element_to_string(*deg_2, *idx_2)
+                            algebra.basis_element_to_string(r),
+                            algebra.basis_element_to_string(s)
                         );
                     }
                     relation_string.pop();
@@ -1586,7 +1582,8 @@ mod tests {
                     relation_string.pop();
                     relation_string.pop();
                     relation_string.pop();
-                    let value_string = algebra.element_to_string(i, output_vec.as_slice());
+                    let value_string =
+                        algebra.element_to_string(AlgebraElementRef::new(i, output_vec.as_slice()));
                     panic!(
                         "{}",
                         ModuleFailedRelationError {
@@ -1609,17 +1606,18 @@ mod tests {
         algebra.compute_basis(max_degree);
         for t in 0..max_degree {
             for i in 0..algebra.dimension(t) {
-                let elt = algebra.basis_element_to_string(t, i);
+                let b = AlgebraBasisElement::new(t, i);
+                let elt = algebra.basis_element_to_string(b);
                 assert_eq!(
-                    Some((t, i)),
+                    Some(b),
                     algebra.basis_element_from_string(&elt),
                     "Error parsing {elt}"
                 );
             }
-            for i in algebra.generators(t) {
-                let elt = algebra.generator_to_string(t, i);
+            for b in algebra.generators(t) {
+                let elt = algebra.generator_to_string(b);
                 assert_eq!(
-                    Some((t, i)),
+                    Some(b),
                     algebra.basis_element_from_string(&elt),
                     "Error parsing {elt}"
                 );

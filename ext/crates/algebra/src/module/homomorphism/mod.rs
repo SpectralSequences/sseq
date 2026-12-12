@@ -3,10 +3,13 @@ use std::sync::Arc;
 use fp::{
     matrix::{AugmentedMatrix, Matrix, MatrixSliceMut, QuasiInverse, Subspace},
     prime::ValidPrime,
-    vector::{FpSlice, FpSliceMut},
+    vector::FpSliceMut,
 };
 
-use crate::module::Module;
+use crate::{
+    element::{ModuleBasisElement, ModuleElementRef},
+    module::Module,
+};
 
 mod free_module_homomorphism;
 mod full_module_homomorphism;
@@ -47,16 +50,10 @@ pub trait ModuleHomomorphism: Send + Sync {
     fn target(&self) -> Arc<Self::Target>;
     fn degree_shift(&self) -> i32;
 
-    /// Calling this function when `input_idx < source().dimension(input_degree)` results in
+    /// Calling this function when `x.idx() >= source().dimension(x.degree())` results in
     /// undefined behaviour. Implementations are encouraged to panic when this happens (this is
     /// usually the case because of out-of-bounds errors.
-    fn apply_to_basis_element(
-        &self,
-        result: FpSliceMut,
-        coeff: u32,
-        input_degree: i32,
-        input_idx: usize,
-    );
+    fn apply_to_basis_element(&self, result: FpSliceMut, coeff: u32, x: ModuleBasisElement);
 
     #[allow(unused_variables)]
     fn kernel(&self, degree: i32) -> Option<&Subspace> {
@@ -76,10 +73,10 @@ pub trait ModuleHomomorphism: Send + Sync {
     #[allow(unused_variables)]
     fn compute_auxiliary_data_through_degree(&self, degree: i32) {}
 
-    fn apply(&self, mut result: FpSliceMut, coeff: u32, input_degree: i32, input: FpSlice) {
+    fn apply(&self, mut result: FpSliceMut, coeff: u32, input: ModuleElementRef<'_>) {
         let p = self.prime();
-        for (i, v) in input.iter_nonzero() {
-            self.apply_to_basis_element(result.copy(), (coeff * v) % p, input_degree, i);
+        for (x, v) in input.terms() {
+            self.apply_to_basis_element(result.copy(), (coeff * v) % p, x);
         }
     }
 
@@ -133,7 +130,9 @@ pub trait ModuleHomomorphism: Send + Sync {
         matrix
             .maybe_par_iter_mut()
             .enumerate()
-            .for_each(|(i, row)| self.apply_to_basis_element(row, 1, degree, i));
+            .for_each(|(i, row)| {
+                self.apply_to_basis_element(row, 1, ModuleBasisElement::new(degree, i))
+            });
     }
 
     /// Get the values of the homomorphism on the specified inputs to `matrix`.
@@ -147,7 +146,9 @@ pub trait ModuleHomomorphism: Send + Sync {
         matrix
             .maybe_par_iter_mut()
             .enumerate()
-            .for_each(|(i, row)| self.apply_to_basis_element(row, 1, degree, inputs[i]));
+            .for_each(|(i, row)| {
+                self.apply_to_basis_element(row, 1, ModuleBasisElement::new(degree, inputs[i]))
+            });
 
         matrix
     }
@@ -155,9 +156,9 @@ pub trait ModuleHomomorphism: Send + Sync {
     /// Attempt to apply quasi inverse to the input. Returns whether the operation was
     /// successful. This is required to either always succeed or always fail for each degree.
     #[must_use]
-    fn apply_quasi_inverse(&self, result: FpSliceMut, degree: i32, input: FpSlice) -> bool {
-        if let Some(qi) = self.quasi_inverse(degree) {
-            qi.apply(result, 1, input);
+    fn apply_quasi_inverse(&self, result: FpSliceMut, input: ModuleElementRef<'_>) -> bool {
+        if let Some(qi) = self.quasi_inverse(input.degree()) {
+            qi.apply(result, 1, input.vec());
             true
         } else {
             false

@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use fp::vector::{FpSliceMut, FpVector};
 
-use crate::module::{Module, QuotientModule, homomorphism::ModuleHomomorphism};
+use crate::{
+    element::ModuleBasisElement,
+    module::{Module, QuotientModule, homomorphism::ModuleHomomorphism},
+};
 
 pub struct QuotientHomomorphism<F: ModuleHomomorphism> {
     f: Arc<F>,
@@ -36,20 +39,14 @@ impl<F: ModuleHomomorphism> ModuleHomomorphism for QuotientHomomorphism<F> {
         self.f.degree_shift()
     }
 
-    fn apply_to_basis_element(
-        &self,
-        result: FpSliceMut,
-        coeff: u32,
-        input_degree: i32,
-        input_idx: usize,
-    ) {
+    fn apply_to_basis_element(&self, result: FpSliceMut, coeff: u32, x: ModuleBasisElement) {
+        let (input_degree, input_idx) = (x.degree(), x.idx());
         let output_degree = input_degree - self.degree_shift();
         let mut result_ = FpVector::new(self.prime(), self.t.module.dimension(output_degree));
         self.f.apply_to_basis_element(
             result_.as_slice_mut(),
             coeff,
-            input_degree,
-            self.s.basis_list[input_degree][input_idx],
+            ModuleBasisElement::new(input_degree, self.s.basis_list[input_degree][input_idx]),
         );
 
         self.t.reduce(output_degree, result_.as_slice_mut());
@@ -85,18 +82,12 @@ impl<F: ModuleHomomorphism> ModuleHomomorphism for QuotientHomomorphismSource<F>
         self.f.degree_shift()
     }
 
-    fn apply_to_basis_element(
-        &self,
-        result: FpSliceMut,
-        coeff: u32,
-        input_degree: i32,
-        input_idx: usize,
-    ) {
+    fn apply_to_basis_element(&self, result: FpSliceMut, coeff: u32, x: ModuleBasisElement) {
+        let (input_degree, input_idx) = (x.degree(), x.idx());
         self.f.apply_to_basis_element(
             result,
             coeff,
-            input_degree,
-            self.s.basis_list[input_degree][input_idx],
+            ModuleBasisElement::new(input_degree, self.s.basis_list[input_degree][input_idx]),
         );
     }
 }

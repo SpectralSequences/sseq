@@ -2,14 +2,15 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{
-    algebra::Bialgebra,
-    element::{AlgebraBasisElement, AlgebraElement},
-};
 use dashmap::DashMap;
 use fp::{
     prime::{Prime, ValidPrime},
     vector::FpVector,
+};
+
+use crate::{
+    algebra::{Bialgebra, CoproductTerm},
+    element::{AlgebraBasisElement, AlgebraElement},
 };
 
 /// The Hopf antipode $\chi\colon A \to A$ of a connected graded bialgebra, computed generically and
@@ -80,7 +81,7 @@ impl<A: Bialgebra> Antipode<A> {
 
         // χ(x) = χ(atom_1) · χ(atom_2) · … in acting order, since χ is an anti-homomorphism and
         // `decompose` lists the factors in the order they act (rightmost algebra factor first).
-        let atoms = self.algebra.decompose(degree, idx);
+        let atoms = self.algebra.decompose(x);
         let result = if atoms.len() == 1 {
             // `x` is itself an atom (a single generator whose product is `x`); use the recursion.
             self.apply_atom(x)
@@ -88,8 +89,9 @@ impl<A: Bialgebra> Antipode<A> {
             let mut acc = FpVector::new(self.prime(), self.algebra.dimension(0));
             acc.add_basis_element(0, 1);
             let mut acc_deg = 0;
-            for &(a_deg, a_idx) in &atoms {
-                let chi_atom = self.apply_vec(AlgebraBasisElement::new(a_deg, a_idx));
+            for &atom in &atoms {
+                let a_deg = atom.degree();
+                let chi_atom = self.apply_vec(atom);
                 let out_deg = acc_deg + a_deg;
                 let mut next = FpVector::new(self.prime(), self.algebra.dimension(out_deg));
                 for (l_idx, l_coeff) in acc.iter_nonzero() {
@@ -97,10 +99,8 @@ impl<A: Bialgebra> Antipode<A> {
                         self.algebra.multiply_basis_elements(
                             next.as_slice_mut(),
                             l_coeff * r_coeff,
-                            acc_deg,
-                            l_idx,
-                            a_deg,
-                            r_idx,
+                            AlgebraBasisElement::new(acc_deg, l_idx),
+                            AlgebraBasisElement::new(a_deg, r_idx),
                         );
                     }
                 }
@@ -119,29 +119,25 @@ impl<A: Bialgebra> Antipode<A> {
         let (degree, idx) = (x.degree(), x.idx());
         let mut result = FpVector::new(self.prime(), self.algebra.dimension(degree));
         result.add_basis_element(idx, 1);
-        for (l_deg, l_idx, r_deg, r_idx) in self.algebra.coproduct(degree, idx) {
+        for (l, r) in self.algebra.coproduct(x) {
+            let l_deg = l.degree();
             // Skip the two boundary terms g ⊗ 1 (l_deg == degree) and 1 ⊗ g (l_deg == 0).
             if l_deg == 0 || l_deg == degree {
                 continue;
             }
-            let chi_left = self.apply_vec(AlgebraBasisElement::new(l_deg, l_idx));
+            let chi_left = self.apply_vec(l);
             for (j, coeff) in chi_left.iter_nonzero() {
                 self.algebra.multiply_basis_elements(
                     result.as_slice_mut(),
                     coeff,
-                    l_deg,
-                    j,
-                    r_deg,
-                    r_idx,
+                    AlgebraBasisElement::new(l_deg, j),
+                    r,
                 );
             }
         }
         result
     }
 }
-
-/// A term $x_{(1)} \otimes x_{(2)}$ of a coproduct, as its two basis elements.
-pub type CoproductTerm = (AlgebraBasisElement, AlgebraBasisElement);
 
 /// The full coproduct $\Delta(x) = \sum_{(x)} x_{(1)} \otimes x_{(2)}$ of a basis element,
 /// memoised.
@@ -169,7 +165,7 @@ impl<A: Bialgebra> FullCoproduct<A> {
     /// $\Delta$ of the basis element `x`, as its terms $x_{(1)} \otimes x_{(2)}$. Requires the
     /// algebra basis computed through the degree of `x`.
     pub fn terms(&self, x: AlgebraBasisElement) -> Arc<[CoproductTerm]> {
-        let (degree, idx) = (x.degree(), x.idx());
+        let degree = x.degree();
         if degree == 0 {
             // Δ(1) = 1 ⊗ 1 (the unit is grouplike).
             let one = AlgebraBasisElement::new(0, 0);
@@ -180,25 +176,32 @@ impl<A: Bialgebra> FullCoproduct<A> {
         }
 
         let p = self.algebra.prime();
-        // Δ as a map (l_deg, l_idx, r_deg, r_idx) → coeff, seeded with the unit 1 ⊗ 1.
-        let mut terms: HashMap<(i32, usize, i32, usize), u32> = HashMap::new();
-        terms.insert((0, 0, 0, 0), 1);
+        // Δ as a map from terms to coefficients, seeded with the unit 1 ⊗ 1.
+        let one = AlgebraBasisElement::new(0, 0);
+        let mut terms: HashMap<CoproductTerm, u32> = HashMap::new();
+        terms.insert((one, one), 1);
         // `decompose` lists the factors in the order they act, so each later factor multiplies on
         // the left.
-        for (a_deg, a_idx) in self.algebra.decompose(degree, idx) {
-            let mut next: HashMap<(i32, usize, i32, usize), u32> = HashMap::new();
-            for (&(ll, li, rl, ri), &c) in &terms {
-                for (cl, cli, cr, cri) in self.algebra.coproduct(a_deg, a_idx) {
-                    // (cl ⊗ cr) · (ll ⊗ rl) = (cl · ll) ⊗ (cr · rl).
-                    let mut left = FpVector::new(p, self.algebra.dimension(ll + cl));
+        for atom in self.algebra.decompose(x) {
+            let mut next: HashMap<CoproductTerm, u32> = HashMap::new();
+            for (&(l, r), &c) in &terms {
+                for (cl, cr) in self.algebra.coproduct(atom) {
+                    // (cl ⊗ cr) · (l ⊗ r) = (cl · l) ⊗ (cr · r).
+                    let left_deg = l.degree() + cl.degree();
+                    let right_deg = r.degree() + cr.degree();
+                    let mut left = FpVector::new(p, self.algebra.dimension(left_deg));
                     self.algebra
-                        .multiply_basis_elements(left.as_slice_mut(), 1, cl, cli, ll, li);
-                    let mut right = FpVector::new(p, self.algebra.dimension(rl + cr));
+                        .multiply_basis_elements(left.as_slice_mut(), 1, cl, l);
+                    let mut right = FpVector::new(p, self.algebra.dimension(right_deg));
                     self.algebra
-                        .multiply_basis_elements(right.as_slice_mut(), 1, cr, cri, rl, ri);
+                        .multiply_basis_elements(right.as_slice_mut(), 1, cr, r);
                     for (lj, lc) in left.iter_nonzero() {
                         for (rj, rc) in right.iter_nonzero() {
-                            *next.entry((ll + cl, lj, rl + cr, rj)).or_insert(0) += c * lc * rc;
+                            let term = (
+                                AlgebraBasisElement::new(left_deg, lj),
+                                AlgebraBasisElement::new(right_deg, rj),
+                            );
+                            *next.entry(term).or_insert(0) += c * lc * rc;
                         }
                     }
                 }
@@ -208,12 +211,7 @@ impl<A: Bialgebra> FullCoproduct<A> {
         let result: Arc<[CoproductTerm]> = terms
             .into_iter()
             .filter(|&(_, c)| c % p.as_u32() != 0)
-            .map(|((ld, li, rd, ri), _)| {
-                (
-                    AlgebraBasisElement::new(ld, li),
-                    AlgebraBasisElement::new(rd, ri),
-                )
-            })
+            .map(|(term, _)| term)
             .collect();
         Arc::clone(self.cache.entry(x).or_insert(result).value())
     }
@@ -235,7 +233,12 @@ mod tests {
         algebra.compute_basis(3);
         let idx = |ps: &[u32]| {
             (0..algebra.dimension(3))
-                .find(|&i| algebra.basis_element_from_index(3, i).ps == ps)
+                .find(|&i| {
+                    algebra
+                        .basis_element_from_index(AlgebraBasisElement::new(3, i))
+                        .ps
+                        == ps
+                })
                 .unwrap()
         };
         let (sq3, sq2sq1) = (idx(&[3]), idx(&[2, 1]));
@@ -294,14 +297,7 @@ mod tests {
                     .iter()
                 {
                     for (j, coeff) in chi.apply(l).terms() {
-                        algebra.multiply_basis_elements(
-                            acc.as_slice_mut(),
-                            coeff,
-                            j.degree(),
-                            j.idx(),
-                            r.degree(),
-                            r.idx(),
-                        );
+                        algebra.multiply_basis_elements(acc.as_slice_mut(), coeff, j, r);
                     }
                 }
                 assert!(

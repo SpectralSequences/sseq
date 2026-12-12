@@ -8,6 +8,7 @@ use serde_json::{json, value::Value};
 
 use crate::{
     algebra::{Algebra, GeneratedAlgebra},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
     module::{Module, ModuleFailedRelationError, ZeroModule},
 };
 
@@ -109,10 +110,11 @@ impl<A: Algebra> FiniteDimensionalModule<A> {
                     let _ = write!(
                         err_string,
                         "  {} * {} disagreement.\n    Left: {}\n    Right: {}\n",
-                        self.algebra.basis_element_to_string(x.1 - x.0, x.2),
-                        self.basis_element_to_string(x.0, x.3),
-                        self.element_to_string(x.1, x.4.as_slice()),
-                        self.element_to_string(x.1, x.5.as_slice())
+                        self.algebra
+                            .basis_element_to_string(AlgebraBasisElement::new(x.1 - x.0, x.2)),
+                        self.basis_element_to_string(ModuleBasisElement::new(x.0, x.3)),
+                        self.element_to_string(ModuleElementRef::new(x.1, x.4.as_slice())),
+                        self.element_to_string(ModuleElementRef::new(x.1, x.5.as_slice()))
                     );
                 }
                 return Err(err_string);
@@ -149,19 +151,19 @@ impl<A: Algebra> Module for FiniteDimensionalModule<A> {
         self.graded_dimension[degree]
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        self.gen_names[degree][idx].clone()
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        self.gen_names[x.degree()][x.idx()].clone()
     }
 
     fn act_on_basis(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
+        let (op_degree, op_index) = (op.degree(), op.idx());
+        let (mod_degree, mod_index) = (x.degree(), x.idx());
         assert!(op_index < self.algebra().dimension(op_degree));
         assert!(mod_index < self.dimension(mod_degree));
         let output_dimension = self.dimension(mod_degree + op_degree);
@@ -173,7 +175,7 @@ impl<A: Algebra> Module for FiniteDimensionalModule<A> {
             result.add_basis_element(mod_index, coeff);
             return;
         }
-        let output = self.action(op_degree, op_index, mod_degree, mod_index);
+        let output = self.action(op, x);
         result.add(output.as_slice(), coeff);
     }
 
@@ -212,8 +214,9 @@ impl<A: Algebra> FiniteDimensionalModule<A> {
         }
     }
 
-    pub fn set_basis_element_name(&mut self, degree: i32, idx: usize, name: String) {
-        self.gen_names[degree][idx] = name;
+    /// Names the basis element `x`.
+    pub fn set_basis_element_name(&mut self, x: ModuleBasisElement, name: String) {
+        self.gen_names[x.degree()][x.idx()] = name;
     }
 
     fn allocate_actions(
@@ -342,25 +345,27 @@ impl<A: Algebra> FiniteDimensionalModule<A> {
         }
     }
 
-    pub fn string_to_basis_element(&self, string: &str) -> Option<(i32, usize)> {
+    /// The basis element named `string`, if any.
+    pub fn string_to_basis_element(&self, string: &str) -> Option<ModuleBasisElement> {
         for (i, v) in self.gen_names.iter_enum() {
             for (j, n) in v.iter().enumerate() {
                 if n == string {
-                    return Some((i, j));
+                    return Some(ModuleBasisElement::new(i, j));
                 }
             }
         }
         None
     }
 
+    /// Sets the action of `op` on `input` to the vector `output`.
     pub fn set_action(
         &mut self,
-        operation_degree: i32,
-        operation_idx: usize,
-        input_degree: i32,
-        input_idx: usize,
+        op: AlgebraBasisElement,
+        input: ModuleBasisElement,
         output: &[u32],
     ) {
+        let (operation_degree, operation_idx) = (op.degree(), op.idx());
+        let (input_degree, input_idx) = (input.degree(), input.idx());
         assert!(operation_idx < self.algebra.dimension(operation_degree));
         assert!(input_idx < self.dimension(input_degree));
         let output_degree = input_degree + operation_degree;
@@ -370,30 +375,26 @@ impl<A: Algebra> FiniteDimensionalModule<A> {
         output_vector.copy_from_slice(output);
     }
 
-    /// This function will panic if you call it with input such that `module.dimension(input_degree +
-    /// operation_degree) = 0`.
-    pub fn action(
-        &self,
-        operation_degree: i32,
-        operation_idx: usize,
-        input_degree: i32,
-        input_idx: usize,
-    ) -> &FpVector {
-        let output_degree = input_degree + operation_degree;
-        &self.actions[input_degree][output_degree][operation_idx][input_idx]
+    /// The action of `op` on `input`.
+    ///
+    /// This function will panic if you call it with input such that
+    /// `module.dimension(input.degree() + op.degree()) = 0`.
+    pub fn action(&self, op: AlgebraBasisElement, input: ModuleBasisElement) -> &FpVector {
+        let output_degree = input.degree() + op.degree();
+        &self.actions[input.degree()][output_degree][op.idx()][input.idx()]
     }
 
-    /// This function will panic if you call it with input such that `module.dimension(input_degree +
-    /// operation_degree) = 0`.
+    /// The action of `op` on `input`, mutably.
+    ///
+    /// This function will panic if you call it with input such that
+    /// `module.dimension(input.degree() + op.degree()) = 0`.
     pub fn action_mut(
         &mut self,
-        operation_degree: i32,
-        operation_idx: usize,
-        input_degree: i32,
-        input_idx: usize,
+        op: AlgebraBasisElement,
+        input: ModuleBasisElement,
     ) -> &mut FpVector {
-        let output_degree = input_degree + operation_degree;
-        &mut self.actions[input_degree][output_degree][operation_idx][input_idx]
+        let output_degree = input.degree() + op.degree();
+        &mut self.actions[input.degree()][output_degree][op.idx()][input.idx()]
     }
 }
 
@@ -413,7 +414,8 @@ impl<M: Module> From<&M> for FiniteDimensionalModule<M::Algebra> {
         let mut result = Self::new(module.algebra(), module.to_string(), graded_dimension);
         for t in min_degree..=max_degree {
             for idx in 0..result.dimension(t) {
-                result.set_basis_element_name(t, idx, module.basis_element_to_string(t, idx));
+                let x = ModuleBasisElement::new(t, idx);
+                result.set_basis_element_name(x, module.basis_element_to_string(x));
             }
         }
 
@@ -427,17 +429,11 @@ impl<M: Module> From<&M> for FiniteDimensionalModule<M::Algebra> {
                 let op_degree = output_degree - input_degree;
 
                 for input_idx in 0..result.dimension(input_degree) {
+                    let input = ModuleBasisElement::new(input_degree, input_idx);
                     for op_idx in 0..algebra.dimension(op_degree) {
-                        let output_vec: &mut FpVector =
-                            result.action_mut(op_degree, op_idx, input_degree, input_idx);
-                        module.act_on_basis(
-                            output_vec.as_slice_mut(),
-                            1,
-                            op_degree,
-                            op_idx,
-                            input_degree,
-                            input_idx,
-                        );
+                        let op = AlgebraBasisElement::new(op_degree, op_idx);
+                        let output_vec: &mut FpVector = result.action_mut(op, input);
+                        module.act_on_basis(output_vec.as_slice_mut(), 1, op, input);
                     }
                 }
             }
@@ -454,7 +450,7 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
         let mut result = Self::new(Arc::clone(&algebra), name, graded_dimension.clone());
         for (i, _) in graded_dimension.iter_enum() {
             for (j, gen_name) in gen_names[i].iter().enumerate() {
-                result.set_basis_element_name(i, j, gen_name.clone());
+                result.set_basis_element_name(ModuleBasisElement::new(i, j), gen_name.clone());
             }
         }
 
@@ -504,13 +500,14 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
             .rsplit_once(' ')
             .ok_or_else(|| anyhow!("Invalid action: {entry}"))?;
 
-        let (op_deg, op_idx) = algebra
+        let op = algebra
             .basis_element_from_string(action)
             .ok_or_else(|| anyhow!("Invalid algebra element: {action}"))?;
+        let op_deg = op.degree();
 
         let (input_deg, input_idx) = gen_to_idx(g.trim())?;
 
-        let row = self.action_mut(op_deg, op_idx, input_deg, input_idx);
+        let row = self.action_mut(op, ModuleBasisElement::new(input_deg, input_idx));
 
         if overwrite {
             row.set_to_zero();
@@ -557,36 +554,42 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
         for idx in 0..self.dimension(input_deg) {
             let relations = algebra.generating_relations(op_deg);
             for relation in relations {
-                for &(coef, (deg_1, idx_1), (deg_2, idx_2)) in &relation {
-                    let intermediate_dim = self.dimension(input_deg + deg_2);
-                    tmp_output.set_scratch_vector_size(intermediate_dim);
-                    self.act_on_basis(tmp_output.as_slice_mut(), 1, deg_2, idx_2, input_deg, idx);
+                for &(coef, op_1, op_2) in &relation {
+                    let intermediate_degree = input_deg + op_2.degree();
+                    tmp_output.set_scratch_vector_size(self.dimension(intermediate_degree));
+                    self.act_on_basis(
+                        tmp_output.as_slice_mut(),
+                        1,
+                        op_2,
+                        ModuleBasisElement::new(input_deg, idx),
+                    );
                     self.act(
                         output_vec.as_slice_mut(),
                         coef,
-                        deg_1,
-                        idx_1,
-                        deg_2 + input_deg,
-                        tmp_output.as_slice(),
+                        op_1,
+                        ModuleElementRef::new(intermediate_degree, tmp_output.as_slice()),
                     );
                 }
 
                 if !output_vec.is_zero() {
                     let mut relation_string = String::new();
-                    for (coef, (deg_1, idx_1), (deg_2, idx_2)) in &relation {
+                    for &(coef, op_1, op_2) in &relation {
                         let _ = write!(
                             relation_string,
                             "{} * {} * {}  +  ",
                             coef,
-                            algebra.basis_element_to_string(*deg_1, *idx_1),
-                            algebra.basis_element_to_string(*deg_2, *idx_2)
+                            algebra.basis_element_to_string(op_1),
+                            algebra.basis_element_to_string(op_2)
                         );
                     }
                     for _ in 0..5 {
                         relation_string.pop();
                     }
 
-                    let value_string = self.element_to_string(output_deg, output_vec.as_slice());
+                    let value_string = self.element_to_string(ModuleElementRef::new(
+                        output_deg,
+                        output_vec.as_slice(),
+                    ));
                     return Err(ModuleFailedRelationError {
                         relation: relation_string,
                         value: value_string,
@@ -609,34 +612,35 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
         let mut tmp_output = FpVector::new(p, self.dimension(output_deg));
         for idx in 0..self.dimension(input_deg) {
             for op_idx in 0..algebra.dimension(op_deg) {
-                if generators.contains(&op_idx) {
+                let op = AlgebraBasisElement::new(op_deg, op_idx);
+                if generators.contains(&op) {
                     continue;
                 }
                 let mut output_vec = std::mem::replace(
                     &mut self.actions[input_deg][output_deg][op_idx][idx],
                     FpVector::new(p, 0),
                 );
-                let decomposition = algebra.decompose_basis_element(op_deg, op_idx);
-                for (coef, (deg_1, idx_1), (deg_2, idx_2)) in decomposition {
-                    let intermediate_dim = self.dimension(input_deg + deg_2);
+                let decomposition = algebra.decompose_basis_element(op);
+                for (coef, op_1, op_2) in decomposition {
+                    let intermediate_degree = input_deg + op_2.degree();
+                    let intermediate_dim = self.dimension(intermediate_degree);
                     if intermediate_dim > tmp_output.len() {
                         tmp_output = FpVector::new(p, intermediate_dim);
                     }
                     self.act_on_basis(
                         tmp_output.slice_mut(0, intermediate_dim),
                         1,
-                        deg_2,
-                        idx_2,
-                        input_deg,
-                        idx,
+                        op_2,
+                        ModuleBasisElement::new(input_deg, idx),
                     );
                     self.act(
                         output_vec.as_slice_mut(),
                         coef,
-                        deg_1,
-                        idx_1,
-                        deg_2 + input_deg,
-                        tmp_output.slice(0, intermediate_dim),
+                        op_1,
+                        ModuleElementRef::new(
+                            intermediate_degree,
+                            tmp_output.slice(0, intermediate_dim),
+                        ),
                     );
                     tmp_output.set_to_zero();
                 }
@@ -659,17 +663,20 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
                     continue;
                 }
                 let op_degree = output_degree - input_degree;
-                for op_idx in algebra.generators(op_degree) {
+                for op in algebra.generators(op_degree) {
                     for input_idx in 0..self.dimension(input_degree) {
-                        let vec = self.action(op_degree, op_idx, input_degree, input_idx);
+                        let vec = self.action(op, ModuleBasisElement::new(input_degree, input_idx));
                         if vec.is_zero() {
                             continue;
                         }
                         actions.push(format!(
                             "{} {} = {}",
-                            algebra.generator_to_string(op_degree, op_idx),
+                            algebra.generator_to_string(op),
                             self.gen_names[input_degree][input_idx],
-                            self.element_to_string(output_degree, vec.as_slice())
+                            self.element_to_string(ModuleElementRef::new(
+                                output_degree,
+                                vec.as_slice()
+                            ))
                         ))
                     }
                 }
@@ -694,14 +701,30 @@ mod tests {
             "".to_string(),
             BiVec::from_vec(0, vec![1, 2, 1]),
         );
-        adem_module.set_basis_element_name(0, 0, "x0".to_string());
-        adem_module.set_basis_element_name(1, 0, "x10".to_string());
-        adem_module.set_basis_element_name(1, 1, "x11".to_string());
-        adem_module.set_basis_element_name(2, 0, "x2".to_string());
-        adem_module.set_action(1, 0, 0, 0, &[1, 1]);
-        adem_module.set_action(1, 0, 1, 0, &[1]);
-        adem_module.set_action(1, 0, 1, 1, &[1]);
-        adem_module.set_action(2, 0, 0, 0, &[1]);
+        adem_module.set_basis_element_name(ModuleBasisElement::new(0, 0), "x0".to_string());
+        adem_module.set_basis_element_name(ModuleBasisElement::new(1, 0), "x10".to_string());
+        adem_module.set_basis_element_name(ModuleBasisElement::new(1, 1), "x11".to_string());
+        adem_module.set_basis_element_name(ModuleBasisElement::new(2, 0), "x2".to_string());
+        adem_module.set_action(
+            AlgebraBasisElement::new(1, 0),
+            ModuleBasisElement::new(0, 0),
+            &[1, 1],
+        );
+        adem_module.set_action(
+            AlgebraBasisElement::new(1, 0),
+            ModuleBasisElement::new(1, 0),
+            &[1],
+        );
+        adem_module.set_action(
+            AlgebraBasisElement::new(1, 0),
+            ModuleBasisElement::new(1, 1),
+            &[1],
+        );
+        adem_module.set_action(
+            AlgebraBasisElement::new(2, 0),
+            ModuleBasisElement::new(0, 0),
+            &[1],
+        );
         adem_module.check_validity(0, 2).unwrap();
     }
 
@@ -733,17 +756,32 @@ mod tests {
         let mut result_direct = FpVector::new(p, out_dim);
         assert!(
             module
-                .try_act_on_basis(result_try.as_slice_mut(), 1, 1, 0, 0, 0)
+                .try_act_on_basis(
+                    result_try.as_slice_mut(),
+                    1,
+                    AlgebraBasisElement::new(1, 0),
+                    ModuleBasisElement::new(0, 0)
+                )
                 .is_ok()
         );
-        module.act_on_basis(result_direct.as_slice_mut(), 1, 1, 0, 0, 0);
+        module.act_on_basis(
+            result_direct.as_slice_mut(),
+            1,
+            AlgebraBasisElement::new(1, 0),
+            ModuleBasisElement::new(0, 0),
+        );
         assert_eq!(result_try, result_direct);
 
         // Out-of-range op_index is an IndexOutOfRange error (no panic). Degree 1 of the
         // algebra has dimension 1, so op_index 999 is out of range.
         let mut result = FpVector::new(p, out_dim);
         assert!(matches!(
-            module.try_act_on_basis(result.as_slice_mut(), 1, 1, 999, 0, 0),
+            module.try_act_on_basis(
+                result.as_slice_mut(),
+                1,
+                AlgebraBasisElement::new(1, 999),
+                ModuleBasisElement::new(0, 0)
+            ),
             Err(ActError::IndexOutOfRange(_))
         ));
 
@@ -751,14 +789,24 @@ mod tests {
         // module has dimension 1, so mod_index 999 is out of range.
         let mut result = FpVector::new(p, out_dim);
         assert!(matches!(
-            module.try_act_on_basis(result.as_slice_mut(), 1, 1, 0, 0, 999),
+            module.try_act_on_basis(
+                result.as_slice_mut(),
+                1,
+                AlgebraBasisElement::new(1, 0),
+                ModuleBasisElement::new(0, 999)
+            ),
             Err(ActError::IndexOutOfRange(_))
         ));
 
         // Negative op_degree is an IndexOutOfRange error.
         let mut result = FpVector::new(p, out_dim);
         assert!(matches!(
-            module.try_act_on_basis(result.as_slice_mut(), 1, -1, 0, 0, 0),
+            module.try_act_on_basis(
+                result.as_slice_mut(),
+                1,
+                AlgebraBasisElement::new(-1, 0),
+                ModuleBasisElement::new(0, 0)
+            ),
             Err(ActError::IndexOutOfRange(_))
         ));
 
@@ -766,7 +814,12 @@ mod tests {
         // compute_basis/the implementor (which could panic on a negative degree).
         let mut result = FpVector::new(p, out_dim);
         assert!(matches!(
-            module.try_act_on_basis(result.as_slice_mut(), 1, 1, 0, -1, 0),
+            module.try_act_on_basis(
+                result.as_slice_mut(),
+                1,
+                AlgebraBasisElement::new(1, 0),
+                ModuleBasisElement::new(-1, 0)
+            ),
             Err(ActError::IndexOutOfRange(_))
         ));
     }
@@ -784,16 +837,31 @@ mod tests {
         let mut result_direct = FpVector::new(p, out_dim);
         assert!(
             module
-                .try_act(result_try.as_slice_mut(), 1, 1, 0, 0, input.as_slice())
+                .try_act(
+                    result_try.as_slice_mut(),
+                    1,
+                    AlgebraBasisElement::new(1, 0),
+                    ModuleElementRef::new(0, input.as_slice())
+                )
                 .is_ok()
         );
-        module.act(result_direct.as_slice_mut(), 1, 1, 0, 0, input.as_slice());
+        module.act(
+            result_direct.as_slice_mut(),
+            1,
+            AlgebraBasisElement::new(1, 0),
+            ModuleElementRef::new(0, input.as_slice()),
+        );
         assert_eq!(result_try, result_direct);
 
         // Out-of-range op_index is an IndexOutOfRange error (no panic).
         let mut result = FpVector::new(p, out_dim);
         assert!(matches!(
-            module.try_act(result.as_slice_mut(), 1, 1, 999, 0, input.as_slice()),
+            module.try_act(
+                result.as_slice_mut(),
+                1,
+                AlgebraBasisElement::new(1, 999),
+                ModuleElementRef::new(0, input.as_slice())
+            ),
             Err(ActError::IndexOutOfRange(_))
         ));
 
@@ -802,7 +870,12 @@ mod tests {
         let long_input = FpVector::new(p, module.dimension(0) + 5);
         let mut result = FpVector::new(p, out_dim);
         assert!(matches!(
-            module.try_act(result.as_slice_mut(), 1, 1, 0, 0, long_input.as_slice()),
+            module.try_act(
+                result.as_slice_mut(),
+                1,
+                AlgebraBasisElement::new(1, 0),
+                ModuleElementRef::new(0, long_input.as_slice())
+            ),
             Err(ActError::InvalidInput(_))
         ));
     }

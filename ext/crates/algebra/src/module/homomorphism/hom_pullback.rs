@@ -6,10 +6,13 @@ use fp::{
 };
 use once::OnceBiVec;
 
-use crate::module::{
-    FreeModule, HomModule, Module,
-    block_structure::GeneratorBasisEltPair,
-    homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
+use crate::{
+    element::{AlgebraElementRef, ModuleBasisElement},
+    module::{
+        FreeModule, HomModule, Module,
+        block_structure::GeneratorBasisEltPair,
+        homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
+    },
 };
 
 /// Given a map $\mathtt{map}: A \to B$ and hom modules $\mathtt{source} = \Hom(B, X)$, $\mathtt{target} = \Hom(A, X)$, produce the induced pullback map $\Hom(B, X) \to \Hom(A, X)$.
@@ -86,13 +89,8 @@ impl<M: Module> ModuleHomomorphism for HomPullback<M> {
         self.source().min_degree()
     }
 
-    fn apply_to_basis_element(
-        &self,
-        mut result: FpSliceMut,
-        coeff: u32,
-        fn_degree: i32,
-        fn_idx: usize,
-    ) {
+    fn apply_to_basis_element(&self, mut result: FpSliceMut, coeff: u32, x: ModuleBasisElement) {
+        let (fn_degree, fn_idx) = (x.degree(), x.idx());
         let GeneratorBasisEltPair {
             generator_degree,
             generator_index,
@@ -131,10 +129,8 @@ impl<M: Module> ModuleHomomorphism for HomPullback<M> {
             target_module.act_by_element_on_basis(
                 result.slice_mut(target_range.start, target_range.end),
                 coeff,
-                target_gen_deg - degree_shift - *generator_degree,
-                slice,
-                *generator_degree - fn_degree,
-                *basis_index,
+                AlgebraElementRef::new(target_gen_deg - degree_shift - *generator_degree, slice),
+                ModuleBasisElement::new(*generator_degree - fn_degree, *basis_index),
             );
         }
     }

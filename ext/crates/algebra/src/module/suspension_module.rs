@@ -1,6 +1,11 @@
 use std::sync::Arc;
 
-use crate::module::{Module, ZeroModule};
+use fp::vector::FpSliceMut;
+
+use crate::{
+    element::{AlgebraBasisElement, AlgebraElementRef, ModuleBasisElement, ModuleElementRef},
+    module::{Module, ZeroModule},
+};
 
 pub struct SuspensionModule<M: Module> {
     inner: Arc<M>,
@@ -10,6 +15,16 @@ pub struct SuspensionModule<M: Module> {
 impl<M: Module> SuspensionModule<M> {
     pub fn new(inner: Arc<M>, shift: i32) -> Self {
         Self { inner, shift }
+    }
+
+    /// The basis element of the inner module that `x` is the suspension of.
+    fn unshift_basis(&self, x: ModuleBasisElement) -> ModuleBasisElement {
+        ModuleBasisElement::new(x.degree() - self.shift, x.idx())
+    }
+
+    /// The element of the inner module that `x` is the suspension of.
+    fn unshift<'a>(&self, x: ModuleElementRef<'a>) -> ModuleElementRef<'a> {
+        ModuleElementRef::new(x.degree() - self.shift, x.vec())
     }
 }
 
@@ -53,63 +68,38 @@ impl<M: Module> Module for SuspensionModule<M> {
 
     fn act(
         &self,
-        result: fp::vector::FpSliceMut,
+        result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        input_degree: i32,
-        input: fp::vector::FpSlice,
+        op: AlgebraBasisElement,
+        input: ModuleElementRef<'_>,
     ) {
-        self.inner.act(
-            result,
-            coeff,
-            op_degree,
-            op_index,
-            input_degree - self.shift,
-            input,
-        );
+        self.inner.act(result, coeff, op, self.unshift(input));
     }
 
     fn act_by_element(
         &self,
-        result: fp::vector::FpSliceMut,
+        result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op: fp::vector::FpSlice,
-        input_degree: i32,
-        input: fp::vector::FpSlice,
+        op: AlgebraElementRef<'_>,
+        input: ModuleElementRef<'_>,
     ) {
-        self.inner.act_by_element(
-            result,
-            coeff,
-            op_degree,
-            op,
-            input_degree - self.shift,
-            input,
-        );
+        self.inner
+            .act_by_element(result, coeff, op, self.unshift(input));
     }
 
     fn act_by_element_on_basis(
         &self,
-        result: fp::vector::FpSliceMut,
+        result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op: fp::vector::FpSlice,
-        input_degree: i32,
-        input_index: usize,
+        op: AlgebraElementRef<'_>,
+        x: ModuleBasisElement,
     ) {
-        self.inner.act_by_element_on_basis(
-            result,
-            coeff,
-            op_degree,
-            op,
-            input_degree - self.shift,
-            input_index,
-        );
+        self.inner
+            .act_by_element_on_basis(result, coeff, op, self.unshift_basis(x));
     }
 
-    fn element_to_string(&self, degree: i32, element: fp::vector::FpSlice) -> String {
-        self.inner.element_to_string(degree - self.shift, element)
+    fn element_to_string(&self, element: ModuleElementRef<'_>) -> String {
+        self.inner.element_to_string(self.unshift(element))
     }
 
     fn algebra(&self) -> std::sync::Arc<Self::Algebra> {
@@ -130,25 +120,17 @@ impl<M: Module> Module for SuspensionModule<M> {
 
     fn act_on_basis(
         &self,
-        result: fp::vector::FpSliceMut,
+        result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
-        self.inner.act_on_basis(
-            result,
-            coeff,
-            op_degree,
-            op_index,
-            mod_degree - self.shift,
-            mod_index,
-        );
+        self.inner
+            .act_on_basis(result, coeff, op, self.unshift_basis(x));
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        self.inner.basis_element_to_string(degree - self.shift, idx)
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        self.inner.basis_element_to_string(self.unshift_basis(x))
     }
 }
 

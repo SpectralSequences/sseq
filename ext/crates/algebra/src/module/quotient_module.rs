@@ -7,7 +7,10 @@ use fp::{
     vector::{FpSlice, FpSliceMut, FpVector},
 };
 
-use crate::module::{Module, ZeroModule};
+use crate::{
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    module::{Module, ZeroModule},
+};
 
 /// A quotient of a module truncated below a fix degree.
 pub struct QuotientModule<M: Module> {
@@ -73,9 +76,11 @@ impl<M: Module> QuotientModule<M> {
         Self::try_new(module, truncation).unwrap()
     }
 
-    pub fn quotient(&mut self, degree: i32, element: FpSlice) {
+    /// Quotients out by `element`, unless its degree is above the truncation.
+    pub fn quotient(&mut self, element: ModuleElementRef<'_>) {
+        let degree = element.degree();
         if degree <= self.truncation {
-            self.subspaces[degree].add_vector(element);
+            self.subspaces[degree].add_vector(element.vec());
             self.flush(degree);
         }
     }
@@ -120,27 +125,21 @@ impl<M: Module> QuotientModule<M> {
         self.basis_list[degree] = Vec::new();
     }
 
+    /// Adds `coeff` times `op` applied to `x`, a basis element of the underlying module, to
+    /// `result`, reduced modulo the subspace quotiented out.
     pub fn act_on_original_basis(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
-        if op_degree + mod_degree > self.truncation {
+        let target_deg = op.degree() + x.degree();
+        if target_deg > self.truncation {
             return;
         }
-        self.module.act_on_basis(
-            result.copy(),
-            coeff,
-            op_degree,
-            op_index,
-            mod_degree,
-            mod_index,
-        );
-        self.reduce(op_degree + mod_degree, result)
+        self.module.act_on_basis(result.copy(), coeff, op, x);
+        self.reduce(target_deg, result)
     }
 
     pub fn reduce(&self, degree: i32, mut vec: FpSliceMut) {
@@ -185,12 +184,11 @@ impl<M: Module> Module for QuotientModule<M> {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
-        let target_deg = op_degree + mod_degree;
+        let mod_degree = x.degree();
+        let target_deg = op.degree() + mod_degree;
         if target_deg > self.truncation {
             return;
         }
@@ -199,18 +197,19 @@ impl<M: Module> Module for QuotientModule<M> {
         self.act_on_original_basis(
             result_.as_slice_mut(),
             coeff,
-            op_degree,
-            op_index,
-            mod_degree,
-            self.basis_list[mod_degree][mod_index],
+            op,
+            ModuleBasisElement::new(mod_degree, self.basis_list[mod_degree][x.idx()]),
         );
         self.reduce(target_deg, result_.as_slice_mut());
         self.old_basis_to_new(target_deg, result, result_.as_slice());
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        self.module
-            .basis_element_to_string(degree, self.basis_list[degree][idx])
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        let degree = x.degree();
+        self.module.basis_element_to_string(ModuleBasisElement::new(
+            degree,
+            self.basis_list[degree][x.idx()],
+        ))
     }
 
     fn max_degree(&self) -> Option<i32> {

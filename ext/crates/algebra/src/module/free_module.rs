@@ -9,6 +9,7 @@ use once::{OnceBiVec, OnceVec};
 
 use crate::{
     algebra::MuAlgebra,
+    element::{AlgebraBasisElement, AlgebraElementRef, ModuleBasisElement, ModuleElementRef},
     module::{Module, ZeroModule},
 };
 
@@ -156,11 +157,14 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
     }
 
     /// The name of a basis element, as the operation applied to the generator it acts on.
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        let opgen = self.index_to_op_gen(degree, idx);
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        let opgen = self.index_to_op_gen(x.degree(), x.idx());
         let mut op_str = self
             .algebra()
-            .basis_element_to_string(opgen.operation_degree, opgen.operation_index);
+            .basis_element_to_string(AlgebraBasisElement::new(
+                opgen.operation_degree,
+                opgen.operation_index,
+            ));
         if &*op_str == "1" {
             op_str = "".to_string();
         } else {
@@ -176,17 +180,16 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
+        let op_degree = op.degree();
         let OperationGeneratorPair {
             operation_degree: module_operation_degree,
             operation_index: module_operation_index,
             generator_degree,
             generator_index,
-        } = self.index_to_op_gen(mod_degree, mod_index);
+        } = self.index_to_op_gen(x.degree(), x.idx());
 
         // Now all of the output elements are going to be of the form s * x. Find where such things go in the output vector.
         let num_ops = self
@@ -204,10 +207,8 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
         self.algebra().multiply_basis_elements_unstable(
             result.slice_mut(output_block_min, output_block_max),
             coeff,
-            op_degree,
-            op_index,
-            module_operation_degree,
-            module_operation_index,
+            op,
+            AlgebraBasisElement::new(module_operation_degree, module_operation_index),
             generator_degree,
         );
     }
@@ -216,11 +217,11 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        input_degree: i32,
-        input: FpSlice,
+        op: AlgebraBasisElement,
+        input: ModuleElementRef<'_>,
     ) {
+        let (op_degree, input_degree) = (op.degree(), input.degree());
+        let input = input.vec();
         for GeneratorData {
             gen_deg,
             start: [input_start, output_start],
@@ -234,10 +235,8 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
             self.algebra.multiply_basis_element_by_element_unstable(
                 result.slice_mut(output_start, output_end),
                 coeff,
-                op_degree,
-                op_index,
-                input_degree - gen_deg,
-                input_slice,
+                op,
+                AlgebraElementRef::new(input_degree - gen_deg, input_slice),
                 gen_deg,
             );
         }

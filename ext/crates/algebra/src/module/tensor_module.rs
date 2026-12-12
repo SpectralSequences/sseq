@@ -3,12 +3,13 @@ use std::sync::Arc;
 use bivec::BiVec;
 use fp::{
     prime::minus_one_to_the_n,
-    vector::{FpSlice, FpSliceMut, FpVector},
+    vector::{FpSliceMut, FpVector},
 };
 use once::OnceBiVec;
 
 use crate::{
     algebra::{Algebra, Bialgebra},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
     module::{Module, ZeroModule, block_structure::BlockStructure},
 };
 
@@ -41,9 +42,10 @@ where
         }
     }
 
-    pub fn seek_module_num(&self, degree: i32, index: usize) -> i32 {
-        self.block_structures[degree]
-            .index_to_generator_basis_elt(index)
+    /// The degree of the left tensor factor of the basis element `x`.
+    pub fn seek_module_num(&self, x: ModuleBasisElement) -> i32 {
+        self.block_structures[x.degree()]
+            .index_to_generator_basis_elt(x.idx())
             .generator_degree
     }
 
@@ -53,25 +55,28 @@ where
             .start
     }
 
+    /// Adds `coeff` times `op` applied to `input` to `result`, where `op` is a
+    /// [`Bialgebra::decompose`] atom, so that its coproduct acts factorwise.
     fn act_helper(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        input: FpSlice,
+        op: AlgebraBasisElement,
+        input: ModuleElementRef<'_>,
     ) {
         let algebra = self.algebra();
         let p = self.prime();
+        let mod_degree = input.degree();
+        let input = input.vec();
 
-        let coproduct = algebra.coproduct(op_degree, op_index).into_iter();
-        let output_degree = mod_degree + op_degree;
+        let coproduct = algebra.coproduct(op).into_iter();
+        let output_degree = mod_degree + op.degree();
 
         let mut left_result = FpVector::new(p, 0);
         let mut right_result = FpVector::new(p, 0);
 
-        for (op_deg_l, op_idx_l, op_deg_r, op_idx_r) in coproduct {
+        for (op_l, op_r) in coproduct {
+            let (op_deg_l, op_deg_r) = (op_l.degree(), op_r.degree());
             let mut idx = 0;
             for left_deg in self.left.min_degree()..=(mod_degree - self.right.min_degree()) {
                 let right_deg = mod_degree - left_deg;
@@ -101,10 +106,8 @@ where
                     self.left.act_on_basis(
                         left_result.as_slice_mut(),
                         coeff,
-                        op_deg_l,
-                        op_idx_l,
-                        left_deg,
-                        i,
+                        op_l,
+                        ModuleBasisElement::new(left_deg, i),
                     );
 
                     if left_result.is_zero() {
@@ -121,10 +124,8 @@ where
                         self.right.act_on_basis(
                             right_result.as_slice_mut(),
                             entry,
-                            op_deg_r,
-                            op_idx_r,
-                            right_deg,
-                            j,
+                            op_r,
+                            ModuleBasisElement::new(right_deg, j),
                         );
 
                         if right_result.is_zero() {
@@ -194,21 +195,17 @@ where
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
-        let mut working_element = FpVector::new(self.prime(), self.dimension(mod_degree));
-        working_element.set_entry(mod_index, 1);
+        let mut working_element = FpVector::new(self.prime(), self.dimension(x.degree()));
+        working_element.set_entry(x.idx(), 1);
 
         self.act(
             result,
             coeff,
-            op_degree,
-            op_index,
-            mod_degree,
-            working_element.as_slice(),
+            op,
+            ModuleElementRef::new(x.degree(), working_element.as_slice()),
         );
     }
 
@@ -216,68 +213,56 @@ where
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        input: FpSlice,
+        op: AlgebraBasisElement,
+        input: ModuleElementRef<'_>,
     ) {
-        if op_degree == 0 {
-            result.add(input, coeff);
+        if op.degree() == 0 {
+            result.add(input.vec(), coeff);
             return;
         }
 
         let algebra = self.algebra();
         let p = self.prime();
-        let decomposition = algebra.decompose(op_degree, op_index);
+        let decomposition = algebra.decompose(op);
         match decomposition.len() {
             0 => panic!("Decomposition has length 0"),
-            1 => self.act_helper(result.copy(), coeff, op_degree, op_index, mod_degree, input),
+            1 => self.act_helper(result.copy(), coeff, op, input),
             n => {
-                let (op_degree, op_index) = decomposition[0];
+                let op = decomposition[0];
 
-                let mut working_degree = mod_degree;
+                let mut working_degree = input.degree();
                 let mut working_element =
-                    FpVector::new(p, self.dimension(working_degree + op_degree));
-                self.act_helper(
-                    working_element.as_slice_mut(),
-                    coeff,
-                    op_degree,
-                    op_index,
-                    working_degree,
-                    input,
-                );
-                working_degree += op_degree;
+                    FpVector::new(p, self.dimension(working_degree + op.degree()));
+                self.act_helper(working_element.as_slice_mut(), coeff, op, input);
+                working_degree += op.degree();
 
-                for &(op_degree, op_index) in &decomposition[1..n - 1] {
+                for &op in &decomposition[1..n - 1] {
                     let mut new_element =
-                        FpVector::new(p, self.dimension(working_degree + op_degree));
+                        FpVector::new(p, self.dimension(working_degree + op.degree()));
                     self.act_helper(
                         new_element.as_slice_mut(),
                         coeff,
-                        op_degree,
-                        op_index,
-                        working_degree,
-                        working_element.as_slice(),
+                        op,
+                        ModuleElementRef::new(working_degree, working_element.as_slice()),
                     );
                     working_element = new_element;
-                    working_degree += op_degree;
+                    working_degree += op.degree();
                 }
 
-                let (op_degree, op_index) = decomposition[n - 1];
+                let op = decomposition[n - 1];
                 self.act_helper(
                     result.copy(),
                     coeff,
-                    op_degree,
-                    op_index,
-                    working_degree,
-                    working_element.as_slice(),
+                    op,
+                    ModuleElementRef::new(working_degree, working_element.as_slice()),
                 );
             }
         }
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        let left_degree = self.seek_module_num(degree, idx);
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        let (degree, idx) = (x.degree(), x.idx());
+        let left_degree = self.seek_module_num(x);
         let right_degree = degree - left_degree;
         let inner_index = idx - self.offset(degree, left_degree);
 
@@ -291,9 +276,10 @@ where
 
         format!(
             "{}.{}",
-            self.left.basis_element_to_string(left_degree, left_index),
+            self.left
+                .basis_element_to_string(ModuleBasisElement::new(left_degree, left_index)),
             self.right
-                .basis_element_to_string(right_degree, right_index)
+                .basis_element_to_string(ModuleBasisElement::new(right_degree, right_index))
         )
     }
 

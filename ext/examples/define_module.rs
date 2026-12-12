@@ -4,7 +4,10 @@ use std::{
 };
 
 use algebra::{
-    AdemAlgebra, Algebra, GeneratedAlgebra, module::FDModule, steenrod_evaluator::SteenrodEvaluator,
+    AdemAlgebra, Algebra, GeneratedAlgebra,
+    element::{AlgebraElementRef, ModuleBasisElement},
+    module::FDModule,
+    steenrod_evaluator::SteenrodEvaluator,
 };
 use anyhow::anyhow;
 use bivec::BiVec;
@@ -107,7 +110,7 @@ pub fn interactive_module_define_fdmodule(
 
     for (i, deg_i_gens) in gens.iter_enum() {
         for (j, g) in deg_i_gens.iter().enumerate() {
-            module.set_basis_element_name(i, j, g.to_string());
+            module.set_basis_element_name(ModuleBasisElement::new(i, j), g.to_string());
         }
     }
 
@@ -124,12 +127,12 @@ pub fn interactive_module_define_fdmodule(
             if gens[output_deg].is_empty() {
                 continue;
             }
-            for op_idx in algebra.generators(op_deg) {
+            for op in algebra.generators(op_deg) {
                 for input_idx in 0..gens[input_deg].len() {
                     let output = query::raw(
                         &format!(
                             "{} {}",
-                            algebra.basis_element_to_string(op_deg, op_idx),
+                            algebra.basis_element_to_string(op),
                             gens[input_deg][input_idx]
                         ),
                         |expr| {
@@ -156,7 +159,7 @@ pub fn interactive_module_define_fdmodule(
                         },
                     );
 
-                    module.set_action(op_deg, op_idx, input_deg, input_idx, &output);
+                    module.set_action(op, ModuleBasisElement::new(input_deg, input_idx), &output);
                 }
             }
             module.extend_actions(input_deg, output_deg);
@@ -256,11 +259,20 @@ pub fn interactive_module_define_fpmodule(
                 milnor_relation += " + ";
             }
             milnor_op.set_scratch_vector_size(adem_op.len());
-            ev.adem_to_milnor(&mut milnor_op, 1, *op_deg, adem_op);
+            ev.adem_to_milnor(
+                &mut milnor_op,
+                1,
+                AlgebraElementRef::new(*op_deg, adem_op.as_slice()),
+            );
 
-            adem_relation += &replace(&ev.adem.element_to_string(*op_deg, adem_op.as_slice()), g);
+            adem_relation += &replace(
+                &ev.adem
+                    .element_to_string(AlgebraElementRef::new(*op_deg, adem_op.as_slice())),
+                g,
+            );
             milnor_relation += &replace(
-                &ev.milnor.element_to_string(*op_deg, milnor_op.as_slice()),
+                &ev.milnor
+                    .element_to_string(AlgebraElementRef::new(*op_deg, milnor_op.as_slice())),
                 g,
             );
         }

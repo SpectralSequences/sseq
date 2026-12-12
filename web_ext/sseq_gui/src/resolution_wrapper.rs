@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use algebra::{
     Algebra,
+    element::AlgebraBasisElement,
     module::{FreeModule, Module, homomorphism::FreeModuleHomomorphism},
 };
 use anyhow::{Context, anyhow};
@@ -55,7 +56,7 @@ pub struct Resolution<CC: ChainComplex> {
     unit_resolution: UnitResolution<CC>,
 
     /// List of filtration one products
-    filtration_one_products: Vec<(String, i32, usize)>,
+    filtration_one_products: Vec<(String, AlgebraBasisElement)>,
 
     /// s -> t -> idx -> resolution homomorphism to unit resolution. We don't populate this
     /// until we actually have a unit resolution, of course.
@@ -190,8 +191,8 @@ impl<CC: ChainComplex> Resolution<CC> {
     }
 
     fn compute_filtration_one_products(&self, target: Bidegree) {
-        for (op_name, op_degree, op_index) in &self.filtration_one_products {
-            let mult = Bidegree::s_t(1, *op_degree);
+        for (op_name, op) in &self.filtration_one_products {
+            let mult = Bidegree::s_t(1, op.degree());
             let source = target - mult;
             if source.n() < self.min_degree() {
                 continue;
@@ -199,7 +200,7 @@ impl<CC: ChainComplex> Resolution<CC> {
 
             let products = self
                 .inner
-                .filtration_one_product(*op_degree, *op_index, source)
+                .filtration_one_product(op.degree(), op.idx(), source)
                 .unwrap();
             self.add_structline(op_name, source, mult, true, products);
         }

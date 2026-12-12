@@ -8,6 +8,7 @@ use fp::{
 
 use crate::{
     algebra::{AdemAlgebra, Algebra, MilnorAlgebra, adem_algebra::AdemBasisElement},
+    element::{AlgebraBasisElement, AlgebraElementRef},
     milnor_algebra::{MilnorBasisElement, PPart, PPartEntry},
     steenrod_parser::*,
 };
@@ -25,17 +26,19 @@ impl SteenrodEvaluator {
         }
     }
 
-    pub fn milnor_to_adem(&self, result: &mut FpVector, coeff: u32, degree: i32, input: &FpVector) {
+    /// Adds `coeff` times `input`, an element in the Milnor basis, to `result`, in the Adem basis.
+    pub fn milnor_to_adem(&self, result: &mut FpVector, coeff: u32, input: AlgebraElementRef<'_>) {
         let p = self.prime();
-        for (i, v) in input.iter_nonzero() {
-            self.milnor_to_adem_on_basis(result, (coeff * v) % p, degree, i);
+        for (b, v) in input.terms() {
+            self.milnor_to_adem_on_basis(result, (coeff * v) % p, b);
         }
     }
 
-    pub fn adem_to_milnor(&self, result: &mut FpVector, coeff: u32, degree: i32, input: &FpVector) {
+    /// Adds `coeff` times `input`, an element in the Adem basis, to `result`, in the Milnor basis.
+    pub fn adem_to_milnor(&self, result: &mut FpVector, coeff: u32, input: AlgebraElementRef<'_>) {
         let p = self.prime();
-        for (i, v) in input.iter_nonzero() {
-            self.adem_to_milnor_on_basis(result, (coeff * v) % p, degree, i);
+        for (b, v) in input.terms() {
+            self.adem_to_milnor_on_basis(result, (coeff * v) % p, b);
         }
     }
 
@@ -47,7 +50,11 @@ impl SteenrodEvaluator {
         let adem_result = self.evaluate_algebra_adem(input);
         if let Ok((degree, adem_vector)) = adem_result {
             let mut milnor_vector = FpVector::new(adem_vector.prime(), adem_vector.len());
-            self.adem_to_milnor(&mut milnor_vector, 1, degree, &adem_vector);
+            self.adem_to_milnor(
+                &mut milnor_vector,
+                1,
+                AlgebraElementRef::new(degree, adem_vector.as_slice()),
+            );
             Ok((degree, milnor_vector))
         } else {
             adem_result
@@ -118,10 +125,8 @@ impl SteenrodEvaluator {
                 self.adem.multiply_element_by_element(
                     result.as_slice_mut(),
                     1,
-                    degree_left,
-                    output_left.as_slice(),
-                    degree_right,
-                    output_right.as_slice(),
+                    AlgebraElementRef::new(degree_left, output_left.as_slice()),
+                    AlgebraElementRef::new(degree_right, output_right.as_slice()),
                 );
                 Ok((degree, result))
             }
@@ -166,17 +171,16 @@ impl SteenrodEvaluator {
                 self.milnor_to_adem_on_basis(
                     &mut result,
                     1,
-                    degree,
-                    self.milnor.basis_element_to_index(&elt),
+                    AlgebraBasisElement::new(degree, self.milnor.basis_element_to_index(&elt)),
                 );
                 (degree, result)
             }
             AlgebraBasisElt::P(x) => {
                 self.compute_basis(x as i32 * q);
-                let (degree, idx) = self.adem.beps_pn(0, x);
-                let mut result = FpVector::new(p, self.dimension(degree));
-                result.set_entry(idx, 1);
-                (degree, result)
+                let b = self.adem.beps_pn(0, x);
+                let mut result = FpVector::new(p, self.dimension(b.degree()));
+                result.set_entry(b.idx(), 1);
+                (b.degree(), result)
             }
             AlgebraBasisElt::Q(x) => {
                 let tau_degrees = crate::algebra::combinatorics::tau_degrees(p);
@@ -198,8 +202,8 @@ impl SteenrodEvaluator {
     /// Translate from the adem basis to the milnor basis, adding `coeff` times the result to `result`.
     /// This uses the fact that that $P^n = P(n)$ and $Q_1 = \beta$ and multiplies out the admissible
     /// monomial.
-    fn adem_to_milnor_on_basis(&self, result: &mut FpVector, coeff: u32, degree: i32, idx: usize) {
-        let elt = self.adem.basis_element_from_index(degree, idx);
+    fn adem_to_milnor_on_basis(&self, result: &mut FpVector, coeff: u32, b: AlgebraBasisElement) {
+        let elt = self.adem.basis_element_from_index(b);
         let p = self.prime();
         let dim = self.dimension(elt.degree);
         if dim == 1 {
@@ -215,7 +219,8 @@ impl SteenrodEvaluator {
         let mut total_degree = 0;
 
         for &sqn in &elt.ps {
-            let (deg, idx) = self.milnor.beps_pn(bocksteins & 1, sqn as PPartEntry);
+            let b = self.milnor.beps_pn(bocksteins & 1, sqn as PPartEntry);
+            let deg = b.degree();
             bocksteins >>= 1;
             self.compute_basis(total_degree + deg);
 
@@ -223,10 +228,8 @@ impl SteenrodEvaluator {
             self.milnor.multiply_element_by_basis_element(
                 tmp_vector_b.as_slice_mut(),
                 1,
-                total_degree,
-                tmp_vector_a.as_slice(),
-                deg,
-                idx,
+                AlgebraElementRef::new(total_degree, tmp_vector_a.as_slice()),
+                b,
             );
             total_degree += deg;
             std::mem::swap(&mut tmp_vector_a, &mut tmp_vector_b);
@@ -237,21 +240,19 @@ impl SteenrodEvaluator {
             self.milnor.multiply_element_by_basis_element(
                 result.as_slice_mut(),
                 coeff,
-                total_degree,
-                tmp_vector_a.as_slice(),
-                1,
-                0,
+                AlgebraElementRef::new(total_degree, tmp_vector_a.as_slice()),
+                AlgebraBasisElement::new(1, 0),
             );
         }
     }
 
     // This is currently pretty inefficient... We should memoize results so that we don't repeatedly
     // recompute the same inverse.
-    fn milnor_to_adem_on_basis(&self, result: &mut FpVector, coeff: u32, degree: i32, idx: usize) {
+    fn milnor_to_adem_on_basis(&self, result: &mut FpVector, coeff: u32, b: AlgebraBasisElement) {
         if self.milnor.has_exterior() {
-            self.milnor_to_adem_on_basis_generic(result, coeff, degree, idx);
+            self.milnor_to_adem_on_basis_generic(result, coeff, b.degree(), b.idx());
         } else {
-            self.milnor_to_adem_on_basis_2(result, coeff, degree, idx);
+            self.milnor_to_adem_on_basis_2(result, coeff, b.degree(), b.idx());
         }
     }
 
@@ -262,7 +263,9 @@ impl SteenrodEvaluator {
         degree: i32,
         idx: usize,
     ) {
-        let elt = self.milnor.basis_element_from_index(degree, idx);
+        let elt = self
+            .milnor
+            .basis_element_from_index(AlgebraBasisElement::new(degree, idx));
         let p = self.prime();
         let dim = self.dimension(elt.degree);
         if dim == 1 {
@@ -281,10 +284,18 @@ impl SteenrodEvaluator {
             p_or_sq: p != 2,
         });
         let mut tmp_vector_a = FpVector::new(p, dim);
-        self.adem_to_milnor_on_basis(&mut tmp_vector_a, 1, degree, t_idx);
+        self.adem_to_milnor_on_basis(
+            &mut tmp_vector_a,
+            1,
+            AlgebraBasisElement::new(degree, t_idx),
+        );
         assert!(tmp_vector_a.entry(idx) == 1);
         tmp_vector_a.set_entry(idx, 0);
-        self.milnor_to_adem(result, coeff, degree, &tmp_vector_a);
+        self.milnor_to_adem(
+            result,
+            coeff,
+            AlgebraElementRef::new(degree, tmp_vector_a.as_slice()),
+        );
         result.add_basis_element(t_idx, coeff);
     }
 
@@ -295,7 +306,9 @@ impl SteenrodEvaluator {
         degree: i32,
         idx: usize,
     ) {
-        let elt = self.milnor.basis_element_from_index(degree, idx);
+        let elt = self
+            .milnor
+            .basis_element_from_index(AlgebraBasisElement::new(degree, idx));
         let p = self.prime();
         let dim = self.dimension(elt.degree);
         if dim == 1 {
@@ -319,11 +332,19 @@ impl SteenrodEvaluator {
             p_or_sq: p != 2,
         });
         let mut tmp_vector_a = FpVector::new(p, dim);
-        self.adem_to_milnor_on_basis(&mut tmp_vector_a, 1, degree, t_idx);
+        self.adem_to_milnor_on_basis(
+            &mut tmp_vector_a,
+            1,
+            AlgebraBasisElement::new(degree, t_idx),
+        );
         assert!(tmp_vector_a.entry(idx) == 1);
         tmp_vector_a.set_entry(idx, 0);
         tmp_vector_a.scale(p - 1);
-        self.milnor_to_adem(result, coeff, degree, &tmp_vector_a);
+        self.milnor_to_adem(
+            result,
+            coeff,
+            AlgebraElementRef::new(degree, tmp_vector_a.as_slice()),
+        );
         result.add_basis_element(t_idx, coeff);
     }
 
@@ -347,7 +368,7 @@ impl SteenrodEvaluator {
             }
         };
         let idx = self.milnor.basis_element_to_index(&mbe);
-        self.milnor_to_adem_on_basis(result, coeff, degree, idx);
+        self.milnor_to_adem_on_basis(result, coeff, AlgebraBasisElement::new(degree, idx));
     }
 
     fn evaluate_p_or_b_list(&self, list: &[BocksteinOrSq]) -> (i32, FpVector) {
@@ -369,10 +390,11 @@ impl SteenrodEvaluator {
             self.adem.multiply_element_by_basis_element(
                 tmp_vector_b.as_slice_mut(),
                 1,
-                total_degree,
-                tmp_vector_a.as_slice(),
-                cur_elt.degree,
-                self.adem.basis_element_to_index(&cur_elt),
+                AlgebraElementRef::new(total_degree, tmp_vector_a.as_slice()),
+                AlgebraBasisElement::new(
+                    cur_elt.degree,
+                    self.adem.basis_element_to_index(&cur_elt),
+                ),
             );
             total_degree += cur_elt.degree;
             std::mem::swap(&mut tmp_vector_a, &mut tmp_vector_b);
@@ -394,10 +416,16 @@ mod tests {
 
         let check = |input, adem_output: Expect, milnor_output: Expect| {
             let (degree, result) = ev.evaluate_algebra_adem(input).unwrap();
-            adem_output.assert_eq(&ev.adem.element_to_string(degree, result.as_slice()));
+            adem_output.assert_eq(
+                &ev.adem
+                    .element_to_string(AlgebraElementRef::new(degree, result.as_slice())),
+            );
 
             let (degree, result) = ev.evaluate_algebra_milnor(input).unwrap();
-            milnor_output.assert_eq(&ev.milnor.element_to_string(degree, result.as_slice()));
+            milnor_output.assert_eq(
+                &ev.milnor
+                    .element_to_string(AlgebraElementRef::new(degree, result.as_slice())),
+            );
         };
 
         check(
@@ -434,10 +462,16 @@ mod tests {
 
         let check = |input, adem_output: Expect, milnor_output: Expect| {
             let (degree, result) = ev.evaluate_algebra_adem(input).unwrap();
-            adem_output.assert_eq(&ev.adem.element_to_string(degree, result.as_slice()));
+            adem_output.assert_eq(
+                &ev.adem
+                    .element_to_string(AlgebraElementRef::new(degree, result.as_slice())),
+            );
 
             let (degree, result) = ev.evaluate_algebra_milnor(input).unwrap();
-            milnor_output.assert_eq(&ev.milnor.element_to_string(degree, result.as_slice()));
+            milnor_output.assert_eq(
+                &ev.milnor
+                    .element_to_string(AlgebraElementRef::new(degree, result.as_slice())),
+            );
         };
 
         check("P1 * P1", expect![[r#"2 * P2"#]], expect![[r#"2 * P(2)"#]]);
@@ -474,24 +508,40 @@ mod tests {
             let mut adem_result = FpVector::new(p, dim);
             for i in 0..dim {
                 // println!("i : {}", i);
-                ev.milnor_to_adem_on_basis(&mut adem_result, 1, degree, i);
-                ev.adem_to_milnor(&mut milnor_result, 1, degree, &adem_result);
+                ev.milnor_to_adem_on_basis(
+                    &mut adem_result,
+                    1,
+                    AlgebraBasisElement::new(degree, i),
+                );
+                ev.adem_to_milnor(
+                    &mut milnor_result,
+                    1,
+                    AlgebraElementRef::new(degree, adem_result.as_slice()),
+                );
                 assert!(
                     milnor_result.entry(i) == 1,
                     "{} ==> {} ==> {}",
-                    ev.milnor.basis_element_to_string(degree, i),
-                    ev.adem.element_to_string(degree, adem_result.as_slice()),
                     ev.milnor
-                        .element_to_string(degree, milnor_result.as_slice())
+                        .basis_element_to_string(AlgebraBasisElement::new(degree, i)),
+                    ev.adem
+                        .element_to_string(AlgebraElementRef::new(degree, adem_result.as_slice())),
+                    ev.milnor.element_to_string(AlgebraElementRef::new(
+                        degree,
+                        milnor_result.as_slice()
+                    ))
                 );
                 milnor_result.set_entry(i, 0);
                 assert!(
                     milnor_result.is_zero(),
                     "{} ==> {} ==> {}",
-                    ev.milnor.basis_element_to_string(degree, i),
-                    ev.adem.element_to_string(degree, adem_result.as_slice()),
                     ev.milnor
-                        .element_to_string(degree, milnor_result.as_slice())
+                        .basis_element_to_string(AlgebraBasisElement::new(degree, i)),
+                    ev.adem
+                        .element_to_string(AlgebraElementRef::new(degree, adem_result.as_slice())),
+                    ev.milnor.element_to_string(AlgebraElementRef::new(
+                        degree,
+                        milnor_result.as_slice()
+                    ))
                 );
                 adem_result.set_to_zero();
                 milnor_result.set_to_zero();

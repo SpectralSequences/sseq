@@ -1,18 +1,17 @@
 use enum_dispatch::enum_dispatch;
 #[cfg(doc)]
 use fp::vector::FpVector;
-use fp::{
-    prime::ValidPrime,
-    vector::{FpSlice, FpSliceMut},
-};
+use fp::{prime::ValidPrime, vector::FpSliceMut};
 use itertools::Itertools;
+
+use crate::element::{AlgebraBasisElement, AlgebraElementRef};
 
 /// A graded algebra over $\mathbb{F}_p$.
 ///
 /// Each degree is finite dimensional, and equipped with a distinguished ordered basis. Basis
-/// elements are referred to by their signed degree and unsigned index, while a general
-/// element of a given degree is denoted by an [`FpVector`] given in terms of that degree's
-/// basis.
+/// elements are [`AlgebraBasisElement`]s, a signed degree with an unsigned index, while a general
+/// element of a given degree is an [`AlgebraElement`](crate::element::AlgebraElement), an
+/// [`FpVector`] given in terms of that degree's basis, or an [`AlgebraElementRef`] borrowing one.
 ///
 /// These algebras are frequently infinite-dimensional, so we must construct the representation
 /// lazily. The function [`Algebra::compute_basis()`] will request that book-keeping information
@@ -62,10 +61,8 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
     );
 
     /// Computes the product `r * s` of a basis element `r` and a general element `s`, and adds the
@@ -76,21 +73,12 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraBasisElement,
+        s: AlgebraElementRef<'_>,
     ) {
         let p = self.prime();
-        for (i, v) in s.iter_nonzero() {
-            self.multiply_basis_elements(
-                result.copy(),
-                (coeff * v) % p,
-                r_degree,
-                r_idx,
-                s_degree,
-                i,
-            );
+        for (s_i, v) in s.terms() {
+            self.multiply_basis_elements(result.copy(), (coeff * v) % p, r, s_i);
         }
     }
 
@@ -102,21 +90,12 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraBasisElement,
     ) {
         let p = self.prime();
-        for (i, v) in r.iter_nonzero() {
-            self.multiply_basis_elements(
-                result.copy(),
-                (coeff * v) % p,
-                r_degree,
-                i,
-                s_degree,
-                s_idx,
-            );
+        for (r_i, v) in r.terms() {
+            self.multiply_basis_elements(result.copy(), (coeff * v) % p, r_i, s);
         }
     }
 
@@ -128,21 +107,12 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraElementRef<'_>,
     ) {
         let p = self.prime();
-        for (i, v) in s.iter_nonzero() {
-            self.multiply_element_by_basis_element(
-                result.copy(),
-                (coeff * v) % p,
-                r_degree,
-                r,
-                s_degree,
-                i,
-            );
+        for (s_i, v) in s.terms() {
+            self.multiply_element_by_basis_element(result.copy(), (coeff * v) % p, r, s_i);
         }
     }
 
@@ -150,32 +120,31 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
     ///
     /// These are the same as indecomposable elements of the algebra.
     ///
-    /// This function returns a default list of such elements in the format
-    /// `(name, degree, index)` for which we want to compute products with in
-    /// the resolutions.
-    fn default_filtration_one_products(&self) -> Vec<(String, i32, usize)> {
+    /// This function returns a default list of such elements, with their names, for which we want
+    /// to compute products with in the resolutions.
+    fn default_filtration_one_products(&self) -> Vec<(String, AlgebraBasisElement)> {
         Vec::new()
     }
 
     /// Converts a basis element into a string for display.
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String;
+    fn basis_element_to_string(&self, b: AlgebraBasisElement) -> String;
 
     /// Non-panicking variant of [`Self::basis_element_to_string`]. Returns `None`
-    /// when `degree` is negative or `idx` is out of range for that degree, instead
+    /// when the degree of `b` is negative or its index is out of range for that degree, instead
     /// of panicking. Computes the basis up to `degree` first.
     ///
     /// These are the usual failure conditions. An implementation of
     /// [`Self::basis_element_to_string`] that can fail for other reasons should override both
     /// that method and this one, keeping them consistent.
-    fn try_basis_element_to_string(&self, degree: i32, idx: usize) -> Option<String> {
-        if degree < 0 {
+    fn try_basis_element_to_string(&self, b: AlgebraBasisElement) -> Option<String> {
+        if b.degree() < 0 {
             return None;
         }
-        self.compute_basis(degree);
-        if idx >= self.dimension(degree) {
+        self.compute_basis(b.degree());
+        if b.idx() >= self.dimension(b.degree()) {
             return None;
         }
-        Some(self.basis_element_to_string(degree, idx))
+        Some(self.basis_element_to_string(b))
     }
 
     /// Converts a string to a basis element. This must be a one-sided inverse inverse to
@@ -184,19 +153,19 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
     ///
     /// If the input is invalid, the function is allowed to return None or nonsense (since it is
     /// only required to be a one-sided inverse).
-    fn basis_element_from_string(&self, elt: &str) -> Option<(i32, usize)>;
+    fn basis_element_from_string(&self, elt: &str) -> Option<AlgebraBasisElement>;
 
     /// Converts a general element into a string for display.
-    fn element_to_string(&self, degree: i32, element: FpSlice) -> String {
+    fn element_to_string(&self, element: AlgebraElementRef<'_>) -> String {
         let result = element
-            .iter_nonzero()
-            .map(|(idx, value)| {
+            .terms()
+            .map(|(b, value)| {
                 let coeff_str = if value == 1 {
                     String::from("")
                 } else {
                     format!("{value} * ")
                 };
-                let b = self.basis_element_to_string(degree, idx);
+                let b = self.basis_element_to_string(b);
                 format!("{coeff_str}{b}")
             })
             .join(" + ");
@@ -217,10 +186,8 @@ pub trait UnstableAlgebra: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
         excess: i32,
     );
 
@@ -232,23 +199,13 @@ pub trait UnstableAlgebra: Algebra {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraBasisElement,
+        s: AlgebraElementRef<'_>,
         excess: i32,
     ) {
         let p = self.prime();
-        for (i, v) in s.iter_nonzero() {
-            self.multiply_basis_elements_unstable(
-                result.copy(),
-                (coeff * v) % p,
-                r_degree,
-                r_idx,
-                s_degree,
-                i,
-                excess,
-            );
+        for (s_i, v) in s.terms() {
+            self.multiply_basis_elements_unstable(result.copy(), (coeff * v) % p, r, s_i, excess);
         }
     }
 
@@ -260,23 +217,13 @@ pub trait UnstableAlgebra: Algebra {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraBasisElement,
         excess: i32,
     ) {
         let p = self.prime();
-        for (i, v) in r.iter_nonzero() {
-            self.multiply_basis_elements_unstable(
-                result.copy(),
-                (coeff * v) % p,
-                r_degree,
-                i,
-                s_degree,
-                s_idx,
-                excess,
-            );
+        for (r_i, v) in r.terms() {
+            self.multiply_basis_elements_unstable(result.copy(), (coeff * v) % p, r_i, s, excess);
         }
     }
 
@@ -288,21 +235,17 @@ pub trait UnstableAlgebra: Algebra {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraElementRef<'_>,
         excess: i32,
     ) {
         let p = self.prime();
-        for (i, v) in s.iter_nonzero() {
+        for (s_i, v) in s.terms() {
             self.multiply_element_by_basis_element_unstable(
                 result.copy(),
                 (coeff * v) % p,
-                r_degree,
                 r,
-                s_degree,
-                i,
+                s_i,
                 excess,
             );
         }
@@ -321,10 +264,8 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
         excess: i32,
     );
 
@@ -332,10 +273,8 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraBasisElement,
+        s: AlgebraElementRef<'_>,
         excess: i32,
     );
 
@@ -347,10 +286,8 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraBasisElement,
         excess: i32,
     );
 
@@ -362,10 +299,8 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraElementRef<'_>,
         excess: i32,
     );
 }
@@ -379,52 +314,44 @@ impl<A: Algebra> MuAlgebra<false> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
         _excess: i32,
     ) {
-        self.multiply_basis_elements(result, coeff, r_degree, r_index, s_degree, s_index)
+        self.multiply_basis_elements(result, coeff, r, s)
     }
 
     fn multiply_basis_element_by_element_unstable(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraBasisElement,
+        s: AlgebraElementRef<'_>,
         _excess: i32,
     ) {
-        self.multiply_basis_element_by_element(result, coeff, r_degree, r_idx, s_degree, s)
+        self.multiply_basis_element_by_element(result, coeff, r, s)
     }
 
     fn multiply_element_by_basis_element_unstable(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraBasisElement,
         _excess: i32,
     ) {
-        self.multiply_element_by_basis_element(result, coeff, r_degree, r, s_degree, s_idx)
+        self.multiply_element_by_basis_element(result, coeff, r, s)
     }
 
     fn multiply_element_by_element_unstable(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraElementRef<'_>,
         _excess: i32,
     ) {
-        self.multiply_element_by_element(result, coeff, r_degree, r, s_degree, s)
+        self.multiply_element_by_element(result, coeff, r, s)
     }
 }
 
@@ -437,29 +364,23 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_index: usize,
-        s_degree: i32,
-        s_index: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
         excess: i32,
     ) {
-        UnstableAlgebra::multiply_basis_elements_unstable(
-            self, result, coeff, r_degree, r_index, s_degree, s_index, excess,
-        )
+        UnstableAlgebra::multiply_basis_elements_unstable(self, result, coeff, r, s, excess)
     }
 
     fn multiply_basis_element_by_element_unstable(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraBasisElement,
+        s: AlgebraElementRef<'_>,
         excess: i32,
     ) {
         UnstableAlgebra::multiply_basis_element_by_element_unstable(
-            self, result, coeff, r_degree, r_idx, s_degree, s, excess,
+            self, result, coeff, r, s, excess,
         )
     }
 
@@ -467,14 +388,12 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraBasisElement,
         excess: i32,
     ) {
         UnstableAlgebra::multiply_element_by_basis_element_unstable(
-            self, result, coeff, r_degree, r, s_degree, s_idx, excess,
+            self, result, coeff, r, s, excess,
         )
     }
 
@@ -482,15 +401,11 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraElementRef<'_>,
         excess: i32,
     ) {
-        UnstableAlgebra::multiply_element_by_element_unstable(
-            self, result, coeff, r_degree, r, s_degree, s, excess,
-        )
+        UnstableAlgebra::multiply_element_by_element_unstable(self, result, coeff, r, s, excess)
     }
 }
 
@@ -501,22 +416,18 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
 pub trait GeneratedAlgebra: Algebra {
     /// Return generators in `degree`.
     ///
-    /// Generators are specified as basis element indices in that degree. The order of the
-    /// list is not important.
+    /// The order of the list is not important.
     ///
     /// This method need not be fast, because they will only be performed when constructing the module,
     /// and will often only involve low dimensional elements.
-    fn generators(&self, degree: i32) -> Vec<usize>;
+    fn generators(&self, degree: i32) -> Vec<AlgebraBasisElement>;
 
     /// Returns the name of a generator.
     ///
-    /// Note: `idx` is the index within `degree`'s basis, *not* the list returned by
-    /// [`GeneratedAlgebra::generators()`].
-    ///
     /// By default, this function will forward to [`Algebra::basis_element_to_string()`], but
     /// may be overridden if more concise names are available.
-    fn generator_to_string(&self, degree: i32, idx: usize) -> String {
-        self.basis_element_to_string(degree, idx)
+    fn generator_to_string(&self, b: AlgebraBasisElement) -> String {
+        self.basis_element_to_string(b)
     }
 
     /// Decomposes an element into generators.
@@ -538,9 +449,8 @@ pub trait GeneratedAlgebra: Algebra {
     /// It is invalid to supply an element that is a generator.
     fn decompose_basis_element(
         &self,
-        degree: i32,
-        idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))>;
+        b: AlgebraBasisElement,
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)>;
 
     /// Returns relations that the algebra wants checked to ensure the consistency of module.
     ///
@@ -548,5 +458,8 @@ pub trait GeneratedAlgebra: Algebra {
     /// $$ \sum_i c_i \alpha_i \beta_i = 0. $$
     /// where $c_i$ are coefficients and $\alpha_i$ and $\beta_i$ are basis elements of
     /// arbitrary degree.
-    fn generating_relations(&self, degree: i32) -> Vec<Vec<(u32, (i32, usize), (i32, usize))>>;
+    fn generating_relations(
+        &self,
+        degree: i32,
+    ) -> Vec<Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)>>;
 }

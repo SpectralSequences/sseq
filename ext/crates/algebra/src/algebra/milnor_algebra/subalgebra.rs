@@ -251,6 +251,7 @@ mod tests {
     use fp::prime::TWO;
 
     use super::*;
+    use crate::element::AlgebraBasisElement;
 
     /// The sub-Hopf-algebra of `ambient`'s kind with the given finite profile.
     fn sub(ambient: &MilnorAlgebra, q_part: u32, p_part: &[u32]) -> MilnorAlgebra {
@@ -283,7 +284,7 @@ mod tests {
         let mut counts = vec![HashMap::new(); max_degree as usize + 1];
         for t in 0..=max_degree {
             for idx in 0..ambient.dimension(t) {
-                let elt = ambient.basis_element_from_index(t, idx);
+                let elt = ambient.basis_element_from_index(AlgebraBasisElement::new(t, idx));
                 let component = sub.component(&elt);
                 let index = sub
                     .try_basis_element_to_index(&component)

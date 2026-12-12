@@ -1,8 +1,11 @@
 use std::sync::{Arc, Mutex};
 
-use algebra::module::{
-    Module,
-    homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
+use algebra::{
+    element::ModuleElementRef,
+    module::{
+        Module,
+        homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
+    },
 };
 use fp::{prime::ValidPrime, vector::FpVector};
 use maybe_rayon::prelude::*;
@@ -202,22 +205,26 @@ impl<
             self.right.get_map(left_shifted_b.s()).apply(
                 scratch.as_slice_mut(),
                 1,
-                left_shifted_b.t(),
-                self.left
-                    .get_map(source.s())
-                    .output(source.t(), i)
-                    .as_slice(),
+                ModuleElementRef::new(
+                    left_shifted_b.t(),
+                    self.left
+                        .get_map(source.s())
+                        .output(source.t(), i)
+                        .as_slice(),
+                ),
             );
 
             self.homotopies[source.s() - 1].apply(
                 scratch.as_slice_mut(),
                 p - 1,
-                source.t(),
-                self.left
-                    .source
-                    .differential(source.s())
-                    .output(source.t(), i)
-                    .as_slice(),
+                ModuleElementRef::new(
+                    source.t(),
+                    self.left
+                        .source
+                        .differential(source.s())
+                        .output(source.t(), i)
+                        .as_slice(),
+                ),
             );
 
             #[cfg(debug_assertions)]
@@ -237,8 +244,7 @@ impl<
                 self.right.target.differential(target.s() - 1).apply(
                     r.as_slice_mut(),
                     1,
-                    target.t(),
-                    scratch.as_slice(),
+                    ModuleElementRef::new(target.t(), scratch.as_slice()),
                 );
                 assert!(
                     r.is_zero(),
@@ -287,6 +293,7 @@ pub(crate) mod secondary {
     use std::sync::Arc;
 
     use algebra::{
+        element::ModuleElementRef,
         module::{Module, homomorphism::ModuleHomomorphism},
         pair_algebra::PairAlgebra,
     };
@@ -433,11 +440,13 @@ pub(crate) mod secondary {
             self.underlying.homotopy(g.s() - 2).apply(
                 result.as_slice_mut(),
                 neg_1,
-                g.t() - 1,
-                self.left.secondary_source().homotopies()[g.s()]
-                    .homotopies
-                    .output(g.t(), g.idx())
-                    .as_slice(),
+                ModuleElementRef::new(
+                    g.t() - 1,
+                    self.left.secondary_source().homotopies()[g.s()]
+                        .homotopies
+                        .output(g.t(), g.idx())
+                        .as_slice(),
+                ),
             );
 
             let left_shifted_b = g.degree() - self.left.underlying().shift;
@@ -459,12 +468,14 @@ pub(crate) mod secondary {
                 right_lambda.get_map(left_shifted_b.s()).apply(
                     result.as_slice_mut(),
                     neg_1,
-                    left_shifted_b.t(),
-                    self.left
-                        .underlying()
-                        .get_map(g.s())
-                        .output(g.t(), g.idx())
-                        .as_slice(),
+                    ModuleElementRef::new(
+                        left_shifted_b.t(),
+                        self.left
+                            .underlying()
+                            .get_map(g.s())
+                            .output(g.t(), g.idx())
+                            .as_slice(),
+                    ),
                 );
             }
 
@@ -474,11 +485,13 @@ pub(crate) mod secondary {
                 .apply(
                     result.as_slice_mut(),
                     neg_1,
-                    left_shifted_b.t() - 1,
-                    self.left.homotopies()[g.s()]
-                        .homotopies
-                        .output(g.t(), g.idx())
-                        .as_slice(),
+                    ModuleElementRef::new(
+                        left_shifted_b.t() - 1,
+                        self.left.homotopies()[g.s()]
+                            .homotopies
+                            .output(g.t(), g.idx())
+                            .as_slice(),
+                    ),
                 );
 
             if let Some(left_lambda) = &self.left_lambda {
@@ -488,8 +501,10 @@ pub(crate) mod secondary {
                     .apply(
                         result.as_slice_mut(),
                         neg_1,
-                        left_shifted_b.t() - 1,
-                        left_lambda.get_map(g.s()).output(g.t(), g.idx()).as_slice(),
+                        ModuleElementRef::new(
+                            left_shifted_b.t() - 1,
+                            left_lambda.get_map(g.s()).output(g.t(), g.idx()).as_slice(),
+                        ),
                     );
             }
             result

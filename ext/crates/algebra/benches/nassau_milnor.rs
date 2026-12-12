@@ -32,7 +32,10 @@
 
 use std::hint::black_box;
 
-use algebra::{Algebra, MilnorAlgebra};
+use algebra::{
+    Algebra, MilnorAlgebra,
+    element::{AlgebraBasisElement, AlgebraElementRef},
+};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use fp::{prime::TWO, vector::FpVector};
 use pprof::criterion::{Output, PProfProfiler};
@@ -100,10 +103,8 @@ fn nassau_milnor(c: &mut Criterion) {
                         algebra.multiply_basis_element_by_element(
                             scratch.as_slice_mut(),
                             1,
-                            op_degree,
-                            i,
-                            elt_degree,
-                            elt.as_slice(),
+                            AlgebraBasisElement::new(op_degree, i),
+                            AlgebraElementRef::new(elt_degree, elt.as_slice()),
                         );
                     }
                     black_box(&scratch);

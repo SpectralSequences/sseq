@@ -9,11 +9,14 @@
 
 use fp::{
     prime::TWO,
-    vector::{FpSlice, FpSliceMut, FpVector},
+    vector::{FpSliceMut, FpVector},
 };
 use rustc_hash::FxHasher;
 
-use crate::{Algebra, combinatorics};
+use crate::{
+    Algebra, combinatorics,
+    element::{AlgebraBasisElement, AlgebraElementRef},
+};
 
 type HashMap<K, V> = hashbrown::HashMap<K, V, std::hash::BuildHasherDefault<FxHasher>>;
 
@@ -41,10 +44,8 @@ pub trait PairAlgebra: Algebra {
         &self,
         result: &mut Self::Element,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
     );
 
     /// Same as [`PairAlgebra::sigma_multiply_basis`] but with non-basis elements.
@@ -52,17 +53,15 @@ pub trait PairAlgebra: Algebra {
         &self,
         result: &mut Self::Element,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
-        s_degree: i32,
-        s: FpSlice,
+        r: AlgebraElementRef<'_>,
+        s: AlgebraElementRef<'_>,
     ) {
         if coeff == 0 {
             return;
         }
-        for (r_idx, c) in r.iter_nonzero() {
-            for (s_idx, d) in s.iter_nonzero() {
-                self.sigma_multiply_basis(result, c * d * coeff, r_degree, r_idx, s_degree, s_idx);
+        for (r_i, c) in r.terms() {
+            for (s_i, d) in s.terms() {
+                self.sigma_multiply_basis(result, c * d * coeff, r_i, s_i);
             }
         }
     }
@@ -72,8 +71,7 @@ pub trait PairAlgebra: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice,
+        r: AlgebraElementRef<'_>,
         s_degree: i32,
         s: &Self::Element,
     );
@@ -204,17 +202,15 @@ impl PairAlgebra for MilnorAlgebraInner<NoExterior> {
         &self,
         result: &mut Self::Element,
         coeff: u32,
-        r_degree: i32,
-        r_idx: usize,
-        s_degree: i32,
-        s_idx: usize,
+        r: AlgebraBasisElement,
+        s: AlgebraBasisElement,
     ) {
         #[cfg(debug_assertions)]
-        assert_eq!(r_degree + s_degree, result.degree);
+        assert_eq!(r.degree() + s.degree(), result.degree);
 
         // First write the Y terms
-        let mut r = self.basis_element_from_index(r_degree, r_idx);
-        let mut s = self.basis_element_from_index(s_degree, s_idx);
+        let mut r = self.basis_element_from_index(r);
+        let mut s = self.basis_element_from_index(s);
 
         PPartAllocation::with_local(|mut allocation| {
             for k in 0..s.p_part.len() {
@@ -271,27 +267,26 @@ impl PairAlgebra for MilnorAlgebraInner<NoExterior> {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r_degree: i32,
-        r: FpSlice<'_>,
+        r: AlgebraElementRef<'_>,
         s_degree: i32,
         s: &Self::Element,
     ) {
         assert!(s.ones.is_zero());
 
+        let r_degree = r.degree();
         if r_degree == 0 {
             return;
         }
 
         // The twos terms
-        for (r_idx, c) in r.iter_nonzero() {
-            let mut r = self.basis_element_from_index(r_degree, r_idx);
+        for (r_i, c) in r.terms() {
+            let mut r = self.basis_element_from_index(r_i);
             sub!(r, 1, 0);
             self.multiply_basis_by_element(
                 result.copy(),
                 coeff * c,
                 r,
-                s_degree,
-                s.twos.as_slice(),
+                AlgebraElementRef::new(s_degree, s.twos.as_slice()),
             );
             // No matching `unsub!`: unlike the loops above, `r` is a fresh copy of the basis
             // element on each iteration, so there is nothing to restore.
@@ -304,17 +299,15 @@ impl PairAlgebra for MilnorAlgebraInner<NoExterior> {
                     continue;
                 }
                 let degree_shift = (1 << k) + (1 << l) - 1;
-                for (r_idx, c) in r.iter_nonzero() {
-                    let r = self.basis_element_from_index(r_degree, r_idx);
+                for (r_i, c) in r.terms() {
+                    let r = self.basis_element_from_index(r_i);
                     let a_degree = r_degree + degree_shift - 1;
                     a_y_cached(self, r, k, l, |v| {
                         self.multiply_element_by_element(
                             result.copy(),
                             coeff * c,
-                            a_degree,
-                            v.as_slice(),
-                            s_degree - degree_shift,
-                            vec.as_slice(),
+                            AlgebraElementRef::new(a_degree, v.as_slice()),
+                            AlgebraElementRef::new(s_degree - degree_shift, vec.as_slice()),
                         )
                     });
                 }
@@ -461,9 +454,9 @@ impl PairAlgebra for MilnorAlgebra {
 
     dispatch_pair_milnor! {
         fn new_pair_element(&self, degree: i32) -> Self::Element;
-        fn sigma_multiply_basis(&self, result: &mut Self::Element, coeff: u32, r_degree: i32, r_idx: usize, s_degree: i32, s_idx: usize);
-        fn sigma_multiply(&self, result: &mut Self::Element, coeff: u32, r_degree: i32, r: FpSlice, s_degree: i32, s: FpSlice);
-        fn a_multiply(&self, result: FpSliceMut, coeff: u32, r_degree: i32, r: FpSlice, s_degree: i32, s: &Self::Element);
+        fn sigma_multiply_basis(&self, result: &mut Self::Element, coeff: u32, r: AlgebraBasisElement, s: AlgebraBasisElement);
+        fn sigma_multiply(&self, result: &mut Self::Element, coeff: u32, r: AlgebraElementRef<'_>, s: AlgebraElementRef<'_>);
+        fn a_multiply(&self, result: FpSliceMut, coeff: u32, r: AlgebraElementRef<'_>, s_degree: i32, s: &Self::Element);
         fn element_to_bytes(&self, elt: &Self::Element, buffer: &mut impl std::io::Write) -> std::io::Result<()>;
         fn element_from_bytes(&self, degree: i32, buffer: &mut impl std::io::Read) -> std::io::Result<Self::Element>;
     }
@@ -518,7 +511,9 @@ mod tests {
             algebra.compute_basis(target_deg + 1);
             result.set_scratch_vector_size(algebra.dimension(target_deg));
             a_y_cached(&algebra, a, k, l, |v| result.add(v, 1));
-            ans.assert_eq(&algebra.element_to_string(target_deg, result.as_slice()));
+            ans.assert_eq(
+                &algebra.element_to_string(AlgebraElementRef::new(target_deg, result.as_slice())),
+            );
         };
 
         check(&[1], 0, 1, expect![["P(2)"]]);
