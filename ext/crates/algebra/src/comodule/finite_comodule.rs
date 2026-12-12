@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use bivec::BiVec;
 use fp::vector::{FpSliceMut, FpVector};
-use sseq::coordinates::MultiDegreeGenerator;
 
 use super::Comodule;
 use crate::{
     algebra::{Algebra, Antipode, Bialgebra},
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement},
     module::{FDModule, Module},
 };
 
@@ -57,20 +57,16 @@ impl<A: Algebra> FiniteComodule<A> {
     }
 
     /// Sets the image of the basis element `x` under the basis operation `op`, of positive degree.
-    pub fn set_action(
-        &mut self,
-        op: MultiDegreeGenerator<1>,
-        x: MultiDegreeGenerator<1>,
-        output: &[u32],
-    ) {
-        assert!(op.t() > 0);
-        self.actions[x.t()][op.t() as usize - 1][op.idx()][x.idx()].copy_from_slice(output);
+    pub fn set_action(&mut self, op: AlgebraBasisElement, x: ModuleBasisElement, output: &[u32]) {
+        assert!(op.degree() > 0);
+        self.actions[x.degree()][op.degree() as usize - 1][op.idx()][x.idx()]
+            .copy_from_slice(output);
     }
 
     /// The image of the basis element `x` under the basis operation `op`, for `op` of positive
     /// degree and a nonzero target degree.
-    pub fn action(&self, op: MultiDegreeGenerator<1>, x: MultiDegreeGenerator<1>) -> &FpVector {
-        &self.actions[x.t()][op.t() as usize - 1][op.idx()][x.idx()]
+    pub fn action(&self, op: AlgebraBasisElement, x: ModuleBasisElement) -> &FpVector {
+        &self.actions[x.degree()][op.degree() as usize - 1][op.idx()][x.idx()]
     }
 
     /// The dual of the algebra in degrees up to `max_degree`, with $\langle b, a \cdot f \rangle =
@@ -101,8 +97,8 @@ impl<A: Algebra> FiniteComodule<A> {
                         .collect();
                     for (c, image) in images.iter().enumerate() {
                         let (op, x) = (
-                            MultiDegreeGenerator::new(n, a),
-                            MultiDegreeGenerator::new(d, c),
+                            AlgebraBasisElement::new(n, a),
+                            ModuleBasisElement::new(d, c),
                         );
                         m.set_action(op, x, image);
                     }
@@ -129,7 +125,7 @@ impl<A: Bialgebra> FiniteComodule<A> {
 
     /// The dual of `module` with the basis operation $a$ acting through `op(a)`, the element of
     /// the same degree that takes its place.
-    fn dual_by(module: &FDModule<A>, op: &dyn Fn(MultiDegreeGenerator<1>) -> FpVector) -> Self {
+    fn dual_by(module: &FDModule<A>, op: &dyn Fn(AlgebraBasisElement) -> AlgebraElement) -> Self {
         let algebra = module.algebra();
         let p = algebra.prime();
         let (min, max) = (module.min_degree(), module.max_degree().unwrap());
@@ -139,21 +135,21 @@ impl<A: Bialgebra> FiniteComodule<A> {
         for d in min..=max {
             for n in 1..=d - min {
                 for a in 0..algebra.dimension(n) {
-                    let a = MultiDegreeGenerator::new(n, a);
+                    let a = AlgebraBasisElement::new(n, a);
                     let op_a = op(a);
                     // op(a) n_b for each basis element n_b of degree d - n.
                     let products: Vec<FpVector> = (0..module.dimension(d - n))
                         .map(|b| {
                             let mut v = FpVector::new(p, module.dimension(d));
-                            for (r, c) in op_a.iter_nonzero() {
-                                module.act_on_basis(v.as_slice_mut(), c, n, r, d - n, b);
+                            for (r, c) in op_a.terms() {
+                                module.act_on_basis(v.as_slice_mut(), c, n, r.idx(), d - n, b);
                             }
                             v
                         })
                         .collect();
                     for c in 0..module.dimension(d) {
                         let image: Vec<u32> = products.iter().map(|v| v.entry(c)).collect();
-                        dual.set_action(a, MultiDegreeGenerator::new(d, c), &image);
+                        dual.set_action(a, ModuleBasisElement::new(d, c), &image);
                     }
                 }
             }
@@ -190,20 +186,20 @@ impl<A: Algebra> Comodule for FiniteComodule<A> {
         self.graded_dimension[degree]
     }
 
-    fn basis_element_to_string(&self, x: MultiDegreeGenerator<1>) -> String {
-        format!("x{}_{}", x.t(), x.idx())
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        format!("x{}_{}", x.degree(), x.idx())
     }
 
     fn act_on_basis(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op: MultiDegreeGenerator<1>,
-        x: MultiDegreeGenerator<1>,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
-        if op.t() == 0 {
+        if op.degree() == 0 {
             result.add_basis_element(x.idx(), coeff);
-        } else if self.dimension(x.t() - op.t()) > 0 {
+        } else if self.dimension(x.degree() - op.degree()) > 0 {
             result.add(self.action(op, x).as_slice(), coeff);
         }
     }
@@ -264,9 +260,7 @@ mod tests {
     fn dual_needs_the_antipode() {
         let n = module(ceta_cup_e3());
         let naive = FiniteComodule::dual_by(&n, &|a| {
-            let mut v = FpVector::new(ValidPrime::new(2), n.algebra().dimension(a.t()));
-            v.add_basis_element(a.idx(), 1);
-            v
+            AlgebraElement::basis(ValidPrime::new(2), a, n.algebra().dimension(a.degree()))
         });
         assert!(crate::comodule::check_associativity(&naive, n.max_degree().unwrap()).is_err());
     }

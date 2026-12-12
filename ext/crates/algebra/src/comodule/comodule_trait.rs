@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use fp::{
-    prime::ValidPrime,
-    vector::{FpSlice, FpSliceMut},
-};
-use sseq::coordinates::MultiDegreeGenerator;
+use fp::{prime::ValidPrime, vector::FpSliceMut};
 
-use crate::algebra::Algebra;
+use crate::{
+    algebra::Algebra,
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
+};
 
 /// A bounded-below comodule of finite type over the dual of [`Self::Algebra`], presented as a
 /// left module over that algebra whose operations lower degree.
@@ -41,16 +40,16 @@ pub trait Comodule: std::fmt::Display + Send + Sync + 'static {
     fn dimension(&self, degree: i32) -> usize;
 
     /// The name of the basis element `x`.
-    fn basis_element_to_string(&self, x: MultiDegreeGenerator<1>) -> String;
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String;
 
     /// Adds `coeff` times the image of the basis element `x` under the basis operation `op` to
-    /// `result`, which lives in degree `x.t() - op.t()`.
+    /// `result`, which lives in degree `x.degree() - op.degree()`.
     fn act_on_basis(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op: MultiDegreeGenerator<1>,
-        x: MultiDegreeGenerator<1>,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     );
 
     /// The prime.
@@ -63,19 +62,11 @@ pub trait Comodule: std::fmt::Display + Send + Sync + 'static {
         None
     }
 
-    /// [`Self::act_on_basis`] on a general element `input` of `degree`.
-    fn act(
-        &self,
-        mut result: FpSliceMut,
-        coeff: u32,
-        op: MultiDegreeGenerator<1>,
-        degree: i32,
-        input: FpSlice,
-    ) {
+    /// [`Self::act_on_basis`] on a general element `x`.
+    fn act(&self, mut result: FpSliceMut, coeff: u32, op: AlgebraBasisElement, x: &ModuleElement) {
         let p = self.prime();
-        for (i, v) in input.iter_nonzero() {
-            let x = MultiDegreeGenerator::new(degree, i);
-            self.act_on_basis(result.copy(), coeff * v % p, op, x);
+        for (b, v) in x.terms() {
+            self.act_on_basis(result.copy(), coeff * v % p, op, b);
         }
     }
 }
