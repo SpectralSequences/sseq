@@ -74,6 +74,20 @@ impl From<i32> for MultiDegree<1> {
     }
 }
 
+/// A single grading is totally ordered, by the degree.
+impl PartialOrd for MultiDegree<1> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// A single grading is totally ordered, by the degree.
+impl Ord for MultiDegree<1> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.coords[0].cmp(&other.coords[0])
+    }
+}
+
 /// The degree of a `MultiDegree<1>`, also [`MultiDegree::t`].
 impl From<MultiDegree<1>> for i32 {
     fn from(d: MultiDegree<1>) -> Self {

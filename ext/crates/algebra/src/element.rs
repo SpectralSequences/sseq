@@ -12,7 +12,7 @@ use sseq::coordinates::{MultiDegree, MultiDegreeElement, MultiDegreeGenerator};
 macro_rules! basis_element {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(transparent)]
         pub struct $name(MultiDegreeGenerator<1>);
 
@@ -150,6 +150,15 @@ mod tests {
     use fp::prime::TWO;
 
     use super::*;
+
+    /// Basis elements are ordered by degree, then by index.
+    #[test]
+    fn basis_elements_order_by_degree_then_index() {
+        let b = ModuleBasisElement::new;
+        let mut v = vec![b(2, 0), b(1, 5), b(-1, 3), b(1, 2)];
+        v.sort();
+        assert_eq!(v, [b(-1, 3), b(1, 2), b(1, 5), b(2, 0)]);
+    }
 
     /// An element round-trips through `MultiDegreeElement`, and lists its terms as basis elements.
     #[test]

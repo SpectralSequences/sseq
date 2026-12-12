@@ -59,6 +59,20 @@ impl<const N: usize> MultiDegreeGenerator<N> {
     }
 }
 
+/// With a single grading, basis elements are ordered by degree, then by index.
+impl PartialOrd for MultiDegreeGenerator<1> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// With a single grading, basis elements are ordered by degree, then by index.
+impl Ord for MultiDegreeGenerator<1> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.degree, self.idx).cmp(&(other.degree, other.idx))
+    }
+}
+
 impl<const N: usize> Display for MultiDegreeGenerator<N> {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let sep = if f.alternate() {
