@@ -37,26 +37,23 @@ impl<T: DerefMut<Target = [Limb]>> ReprMut for T {}
 ///   options such as `Cow` or `Arc`.
 /// - `F` is the underlying field.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct FqVectorBase<const A: bool, R, F> {
+pub struct FqVectorBase<R, F> {
     fq: F,
     limbs: R,
     start: usize,
     end: usize,
 }
 
-pub type FqVector<F> = FqVectorBase<true, Vec<Limb>, F>;
-pub type FqSlice<'a, F> = FqVectorBase<false, &'a [Limb], F>;
-pub type FqSliceMut<'a, F> = FqVectorBase<false, &'a mut [Limb], F>;
-pub type FqCow<'a, F> = FqVectorBase<false, Cow<'a, [Limb]>, F>;
+pub type FqVector<F> = FqVectorBase<Vec<Limb>, F>;
+pub type FqSlice<'a, F> = FqVectorBase<&'a [Limb], F>;
+pub type FqSliceMut<'a, F> = FqVectorBase<&'a mut [Limb], F>;
+pub type FqCow<'a, F> = FqVectorBase<Cow<'a, [Limb]>, F>;
 
 // Accessors
 
-impl<const A: bool, R: Repr, F: Field> FqVectorBase<A, R, F> {
+impl<R: Repr, F: Field> FqVectorBase<R, F> {
     pub(super) fn _new(fq: F, limbs: R, start: usize, end: usize) -> Self {
         assert!(start <= end);
-        if A {
-            assert!(start.is_multiple_of(fq.entries_per_limb()));
-        }
 
         Self {
             fq,
@@ -108,10 +105,6 @@ impl<const A: bool, R: Repr, F: Field> FqVectorBase<A, R, F> {
     }
 
     pub fn is_zero(&self) -> bool {
-        if A {
-            return self.limbs().iter().all(|&x| x == 0);
-        }
-
         let limb_range = self.limb_range();
         if limb_range.is_empty() {
             return true;
@@ -210,7 +203,7 @@ impl<const A: bool, R: Repr, F: Field> FqVectorBase<A, R, F> {
     }
 }
 
-impl<const A: bool, R: ReprMut, F: Field> FqVectorBase<A, R, F> {
+impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
     #[inline]
     #[must_use]
     pub fn as_slice_mut(&mut self) -> FqSliceMut<'_, F> {
@@ -218,14 +211,6 @@ impl<const A: bool, R: ReprMut, F: Field> FqVectorBase<A, R, F> {
     }
 
     pub fn set_to_zero(&mut self) {
-        if A {
-            // This is sound because `fq.encode(fq.zero())` is always zero.
-            for limb in self.limbs_mut() {
-                *limb = 0;
-            }
-            return;
-        }
-
         let limb_range = self.limb_range();
         if limb_range.is_empty() {
             return;
@@ -253,32 +238,26 @@ impl<const A: bool, R: ReprMut, F: Field> FqVectorBase<A, R, F> {
             return;
         }
 
-        if A {
-            for limb in self.limbs_mut() {
-                *limb = fq.fma_limb(0, *limb, c.clone());
-            }
-        } else {
-            let limb_range = self.limb_range();
-            if limb_range.is_empty() {
-                return;
-            }
-            let (min_mask, max_mask) = self.limb_masks();
+        let limb_range = self.limb_range();
+        if limb_range.is_empty() {
+            return;
+        }
+        let (min_mask, max_mask) = self.limb_masks();
 
-            let limb = self.limbs()[limb_range.start];
-            let masked_limb = limb & min_mask;
-            let rest_limb = limb & !min_mask;
-            self.limbs_mut()[limb_range.start] = fq.fma_limb(0, masked_limb, c.clone()) | rest_limb;
+        let limb = self.limbs()[limb_range.start];
+        let masked_limb = limb & min_mask;
+        let rest_limb = limb & !min_mask;
+        self.limbs_mut()[limb_range.start] = fq.fma_limb(0, masked_limb, c.clone()) | rest_limb;
 
-            let inner_range = self.limb_range_inner();
-            for limb in self.limbs_mut()[inner_range].iter_mut() {
-                *limb = fq.fma_limb(0, *limb, c.clone());
-            }
-            if limb_range.len() > 1 {
-                let full_limb = self.limbs()[limb_range.end - 1];
-                let masked_limb = full_limb & max_mask;
-                let rest_limb = full_limb & !max_mask;
-                self.limbs_mut()[limb_range.end - 1] = fq.fma_limb(0, masked_limb, c) | rest_limb;
-            }
+        let inner_range = self.limb_range_inner();
+        for limb in self.limbs_mut()[inner_range].iter_mut() {
+            *limb = fq.fma_limb(0, *limb, c.clone());
+        }
+        if limb_range.len() > 1 {
+            let full_limb = self.limbs()[limb_range.end - 1];
+            let masked_limb = full_limb & max_mask;
+            let rest_limb = full_limb & !max_mask;
+            self.limbs_mut()[limb_range.end - 1] = fq.fma_limb(0, masked_limb, c) | rest_limb;
         }
 
         self.reduce_limbs();
@@ -338,7 +317,7 @@ impl<const A: bool, R: ReprMut, F: Field> FqVectorBase<A, R, F> {
     }
 }
 
-impl<const A: bool, R: Repr, F: Field> std::fmt::Display for FqVectorBase<A, R, F> {
+impl<R: Repr, F: Field> std::fmt::Display for FqVectorBase<R, F> {
     /// # Example
     /// ```
     /// # use fp::field::{Field, SmallFq};

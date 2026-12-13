@@ -46,21 +46,21 @@ use macros_2::{dispatch_struct, dispatch_vector, impl_try_into, use_primes};
 use_primes!();
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub enum FpVectorBase<const A: bool, R> {
-    _2(FqVectorBase<A, R, Fp<P2>>),
+pub enum FpVectorBase<R> {
+    _2(FqVectorBase<R, Fp<P2>>),
     #[cfg(feature = "odd-primes")]
-    _3(FqVectorBase<A, R, Fp<P3>>),
+    _3(FqVectorBase<R, Fp<P3>>),
     #[cfg(feature = "odd-primes")]
-    _5(FqVectorBase<A, R, Fp<P5>>),
+    _5(FqVectorBase<R, Fp<P5>>),
     #[cfg(feature = "odd-primes")]
-    _7(FqVectorBase<A, R, Fp<P7>>),
+    _7(FqVectorBase<R, Fp<P7>>),
     #[cfg(feature = "odd-primes")]
-    Big(FqVectorBase<A, R, Fp<ValidPrime>>),
+    Big(FqVectorBase<R, Fp<ValidPrime>>),
 }
 
-pub type FpVector = FpVectorBase<true, Vec<Limb>>;
-pub type FpSlice<'a> = FpVectorBase<false, &'a [Limb]>;
-pub type FpSliceMut<'a> = FpVectorBase<false, &'a mut [Limb]>;
+pub type FpVector = FpVectorBase<Vec<Limb>>;
+pub type FpSlice<'a> = FpVectorBase<&'a [Limb]>;
+pub type FpSliceMut<'a> = FpVectorBase<&'a mut [Limb]>;
 
 dispatch_struct! {
     pub FpVectorIterator<'a> from FqVectorIterator
@@ -70,7 +70,7 @@ dispatch_struct! {
     pub FpVectorNonZeroIterator<'a> from FqVectorNonZeroIterator
 }
 
-impl<const A: bool, R: Repr> FpVectorBase<A, R> {
+impl<R: Repr> FpVectorBase<R> {
     dispatch_vector! {
         pub fn prime(&self) -> ValidPrime;
         pub fn len(&self) -> usize;
@@ -86,7 +86,7 @@ impl<const A: bool, R: Repr> FpVectorBase<A, R> {
     }
 }
 
-impl<const A: bool, R: ReprMut> FpVectorBase<A, R> {
+impl<R: ReprMut> FpVectorBase<R> {
     dispatch_vector! {
         pub fn slice_mut(&mut self, start: usize, end: usize) -> (dispatch FpSliceMut<'_>);
         pub fn as_slice_mut(&mut self) -> (dispatch FpSliceMut<'_>);
@@ -168,7 +168,7 @@ impl FpVectorIterator<'_> {
     }
 }
 
-impl<const A: bool, R: Repr> std::fmt::Display for FpVectorBase<A, R> {
+impl<R: Repr> std::fmt::Display for FpVectorBase<R> {
     /// # Example
     /// ```
     /// # use fp::vector::FpVector;
@@ -190,8 +190,8 @@ impl<const A: bool, R: Repr> std::fmt::Display for FpVectorBase<A, R> {
     }
 }
 
-impl<const A: bool, R: Repr> From<&FpVectorBase<A, R>> for Vec<u32> {
-    fn from(v: &FpVectorBase<A, R>) -> Self {
+impl<R: Repr> From<&FpVectorBase<R>> for Vec<u32> {
+    fn from(v: &FpVectorBase<R>) -> Self {
         v.iter().collect()
     }
 }
@@ -266,14 +266,14 @@ impl<'de> Deserialize<'de> for FpVector {
     }
 }
 
-impl<'a, const A: bool, R: Repr> From<&'a FpVectorBase<A, R>> for FpSlice<'a> {
-    fn from(value: &'a FpVectorBase<A, R>) -> Self {
+impl<'a, R: Repr> From<&'a FpVectorBase<R>> for FpSlice<'a> {
+    fn from(value: &'a FpVectorBase<R>) -> Self {
         value.as_slice()
     }
 }
 
-impl<'a, const A: bool, R: ReprMut> From<&'a mut FpVectorBase<A, R>> for FpSliceMut<'a> {
-    fn from(value: &'a mut FpVectorBase<A, R>) -> Self {
+impl<'a, R: ReprMut> From<&'a mut FpVectorBase<R>> for FpSliceMut<'a> {
+    fn from(value: &'a mut FpVectorBase<R>) -> Self {
         value.as_slice_mut()
     }
 }

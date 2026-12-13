@@ -20,13 +20,13 @@ use super::{
 };
 use crate::field::Field;
 
-impl<const A: bool, R: Repr, F: Field> FqVectorBase<A, R, F> {
+impl<R: Repr, F: Field> FqVectorBase<R, F> {
     pub(super) fn entry_helper(&self, index: usize) -> F::ElementContainer {
         self.entry(index).val()
     }
 }
 
-impl<const A: bool, R: ReprMut, F: Field> FqVectorBase<A, R, F> {
+impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
     pub(super) fn scale_helper(&mut self, c: F::ElementContainer) {
         self.scale(self.fq().el(c))
     }

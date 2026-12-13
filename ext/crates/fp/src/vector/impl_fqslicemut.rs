@@ -439,10 +439,8 @@ impl<F: Field> FqSliceMut<'_, F> {
     }
 }
 
-impl<'a, const A: bool, R: ReprMut, F: Field> From<&'a mut FqVectorBase<A, R, F>>
-    for FqSliceMut<'a, F>
-{
-    fn from(v: &'a mut FqVectorBase<A, R, F>) -> Self {
+impl<'a, R: ReprMut, F: Field> From<&'a mut FqVectorBase<R, F>> for FqSliceMut<'a, F> {
+    fn from(v: &'a mut FqVectorBase<R, F>) -> Self {
         v.as_slice_mut()
     }
 }

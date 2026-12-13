@@ -38,8 +38,8 @@ impl<'a, F: Field> FqSlice<'a, F> {
     }
 }
 
-impl<'a, const A: bool, R: Repr, F: Field> From<&'a FqVectorBase<A, R, F>> for FqSlice<'a, F> {
-    fn from(v: &'a FqVectorBase<A, R, F>) -> Self {
+impl<'a, R: Repr, F: Field> From<&'a FqVectorBase<R, F>> for FqSlice<'a, F> {
+    fn from(v: &'a FqVectorBase<R, F>) -> Self {
         v.as_slice()
     }
 }
