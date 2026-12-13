@@ -568,8 +568,15 @@ impl Matrix {
         if coef == 0 {
             return;
         }
-        let (mut target, source) = unsafe { self.split_borrow(target, source) };
-        target.add_offset(source.as_slice(), prime - coef, pivot_column);
+        // The source is zero before the pivot column, and the lanes past the last column are
+        // padding of these rows' own limbs. So adding from the start of the pivot's group to the
+        // end of the padded row gives the same entries, and those aligned slices take the
+        // whole-group kernel with no lane masks.
+        let epg = Fp::new(prime).entries_per_group();
+        let padded = self.columns.div_ceil(epg) * epg;
+        let (mut target, source) = unsafe { self.split_borrow_until(target, source, padded) };
+        debug_assert!((0..pivot_column).all(|i| source.as_slice().entry(i) == 0));
+        target.add_offset(source.as_slice(), prime - coef, pivot_column / epg * epg);
     }
 
     /// A version of [`Matrix::row_op`] without the zero assumption.
@@ -601,12 +608,29 @@ impl Matrix {
         i: usize,
         j: usize,
     ) -> (FpSliceMut<'_>, FpSliceMut<'_>) {
+        let columns = self.columns;
+        unsafe { self.split_borrow_until(i, j, columns) }
+    }
+
+    /// [`Self::split_borrow`], with the rows' slices ending at `end`, which may run past the
+    /// last column into the padding of the rows' limbs.
+    ///
+    /// # Safety
+    /// `i` and `j` must be distinct and less than `vectors.len()`, and `end` must fit in a row's
+    /// limbs.
+    unsafe fn split_borrow_until(
+        &mut self,
+        i: usize,
+        j: usize,
+        end: usize,
+    ) -> (FpSliceMut<'_>, FpSliceMut<'_>) {
+        debug_assert!(self.fp.number(end) <= self.stride);
         let ptr = self.data.as_mut_ptr();
         let row1 = unsafe { std::slice::from_raw_parts_mut(ptr.add(i * self.stride), self.stride) };
         let row2 = unsafe { std::slice::from_raw_parts_mut(ptr.add(j * self.stride), self.stride) };
         (
-            FpSliceMut::_new(self.prime(), row1, 0, self.columns),
-            FpSliceMut::_new(self.prime(), row2, 0, self.columns),
+            FpSliceMut::_new(self.prime(), row1, 0, end),
+            FpSliceMut::_new(self.prime(), row2, 0, end),
         )
     }
 

@@ -370,15 +370,33 @@ fn f5_compose(sel: [Limb; 5]) -> (Limb, Limb, Limb) {
     (sel[1] | sel[3], sel[2] | sel[3], sel[4])
 }
 
-/// `c * v mod 5` on the three planes (`c in 1..5`).
+/// `C * v mod 5` on the three planes. `C` is a constant so that the permutation of values, and
+/// the selection array, resolve at compile time.
 #[inline(always)]
-fn f5_mul_planes(p0: Limb, p1: Limb, p2: Limb, c: u32) -> (Limb, Limb, Limb) {
+fn f5_mul_planes<const C: u32>(p0: Limb, p1: Limb, p2: Limb) -> (Limb, Limb, Limb) {
+    if C == 1 {
+        return (p0, p1, p2);
+    }
     let ind = f5_indicators(p0, p1, p2);
     let mut sel = [0 as Limb; 5];
     for v in 0..5u32 {
-        sel[((c * v) % 5) as usize] |= ind[v as usize];
+        sel[((C * v) % 5) as usize] |= ind[v as usize];
     }
     f5_compose(sel)
+}
+
+/// Calls `$f::<C>($args)` with `C` the constant equal to the runtime scalar `$c in 1..5`, so the
+/// match on the scalar happens once per call rather than once per group.
+macro_rules! f5_dispatch {
+    ($c:expr, $f:ident($($arg:expr),*)) => {
+        match $c {
+            1 => $f::<1>($($arg),*),
+            2 => $f::<2>($($arg),*),
+            3 => $f::<3>($($arg),*),
+            4 => $f::<4>($($arg),*),
+            _ => unreachable!("F5 scalar out of range"),
+        }
+    };
 }
 
 /// `(a + b) mod 5` on the three planes, as a flat 17-gate circuit (planes are bits 0,1,2 of the
@@ -415,17 +433,17 @@ fn f5_add_planes(a0: Limb, a1: Limb, a2: Limb, b0: Limb, b1: Limb, b2: Limb) -> 
 }
 
 fn f5_add_groups(dst: &mut [Limb], src: &[Limb], c: u32) {
+    f5_dispatch!(c, f5_add_groups_c(dst, src))
+}
+
+fn f5_add_groups_c<const C: u32>(dst: &mut [Limb], src: &[Limb]) {
     for (dg, sg) in dst
         .as_chunks_mut::<3>()
         .0
         .iter_mut()
         .zip(src.as_chunks::<3>().0)
     {
-        let (b0, b1, b2) = if c == 1 {
-            (sg[0], sg[1], sg[2])
-        } else {
-            f5_mul_planes(sg[0], sg[1], sg[2], c)
-        };
+        let (b0, b1, b2) = f5_mul_planes::<C>(sg[0], sg[1], sg[2]);
         let (r0, r1, r2) = f5_add_planes(dg[0], dg[1], dg[2], b0, b1, b2);
         dg[0] = r0;
         dg[1] = r1;
@@ -434,11 +452,11 @@ fn f5_add_groups(dst: &mut [Limb], src: &[Limb], c: u32) {
 }
 
 fn f5_add_group_masked(dst: &mut [Limb], src: &[Limb], c: u32, lane_mask: Limb) {
-    let (mut b0, mut b1, mut b2) = if c == 1 {
-        (src[0], src[1], src[2])
-    } else {
-        f5_mul_planes(src[0], src[1], src[2], c)
-    };
+    f5_dispatch!(c, f5_add_group_masked_c(dst, src, lane_mask))
+}
+
+fn f5_add_group_masked_c<const C: u32>(dst: &mut [Limb], src: &[Limb], lane_mask: Limb) {
+    let (mut b0, mut b1, mut b2) = f5_mul_planes::<C>(src[0], src[1], src[2]);
     // Zeroing the addend outside the mask leaves those lanes unchanged (adds 0).
     b0 &= lane_mask;
     b1 &= lane_mask;
@@ -450,8 +468,12 @@ fn f5_add_group_masked(dst: &mut [Limb], src: &[Limb], c: u32, lane_mask: Limb) 
 }
 
 fn f5_scale_groups(dst: &mut [Limb], c: u32) {
+    f5_dispatch!(c, f5_scale_groups_c(dst))
+}
+
+fn f5_scale_groups_c<const C: u32>(dst: &mut [Limb]) {
     for dg in dst.as_chunks_mut::<3>().0 {
-        let (r0, r1, r2) = f5_mul_planes(dg[0], dg[1], dg[2], c);
+        let (r0, r1, r2) = f5_mul_planes::<C>(dg[0], dg[1], dg[2]);
         dg[0] = r0;
         dg[1] = r1;
         dg[2] = r2;

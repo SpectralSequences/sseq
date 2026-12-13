@@ -68,7 +68,12 @@ impl<F: Field> FqSliceMut<'_, F> {
             high & !low
         };
 
-        if first_g == last_g {
+        // An edge group is added whole when the slices start (or end) on a group boundary, so no
+        // lane of it lies outside the slices.
+        let head_whole = s_start.is_multiple_of(epg);
+        let tail_whole = s_end.is_multiple_of(epg);
+
+        if first_g == last_g && !(head_whole && tail_whole) {
             let (s, o) = group_limbs(first_g);
             let mask = lane_mask(s_start - first_g * epg, s_end - first_g * epg);
             let src = &other.limbs()[o..o + k];
@@ -77,21 +82,23 @@ impl<F: Field> FqSliceMut<'_, F> {
         }
 
         // Leading partial group: lanes [s_start mod 64, 64).
-        {
+        if !head_whole {
             let (s, o) = group_limbs(first_g);
             let mask = lane_mask(s_start - first_g * epg, epg);
             let src = &other.limbs()[o..o + k];
             fq.add_group_masked(&mut self.limbs_mut()[s..s + k], src, c.clone(), mask);
         }
-        // Interior full groups, via the plane kernel in one contiguous call.
-        if last_g > first_g + 1 {
-            let (s, o) = group_limbs(first_g + 1);
-            let nlimbs = (last_g - first_g - 1) * k;
+        // Whole groups, via the plane kernel in one contiguous call.
+        let bulk_first = if head_whole { first_g } else { first_g + 1 };
+        let bulk_end = if tail_whole { last_g + 1 } else { last_g };
+        if bulk_end > bulk_first {
+            let (s, o) = group_limbs(bulk_first);
+            let nlimbs = (bulk_end - bulk_first) * k;
             let src = &other.limbs()[o..o + nlimbs];
             fq.add_groups(&mut self.limbs_mut()[s..s + nlimbs], src, c.clone());
         }
         // Trailing partial group: lanes [0, s_end mod 64).
-        {
+        if !tail_whole {
             let (s, o) = group_limbs(last_g);
             let mask = lane_mask(0, s_end - last_g * epg);
             let src = &other.limbs()[o..o + k];

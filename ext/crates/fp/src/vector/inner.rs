@@ -298,6 +298,28 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
         self.slice_mut(0, self.len())
     }
 
+    /// Calls `f` on the limbs of each group holding entries of this vector, with the mask of the
+    /// lanes of that group that are entries: all ones for a group inside the vector.
+    fn for_each_group(&mut self, mut f: impl FnMut(&mut [Limb], Limb)) {
+        let fq = self.fq();
+        let (start, end) = (self.start(), self.end());
+        if start == end {
+            return;
+        }
+        let epg = fq.entries_per_group();
+        let k = fq.limbs_per_group();
+        let lane_mask = |lo: usize, hi: usize| -> Limb {
+            let high: Limb = if hi >= epg { !0 } else { (1 << hi) - 1 };
+            high & !((1 << lo) - 1)
+        };
+        let (first_g, last_g) = (start / epg, (end - 1) / epg);
+        for g in first_g..=last_g {
+            let lo = if g == first_g { start - g * epg } else { 0 };
+            let hi = if g == last_g { end - g * epg } else { epg };
+            f(&mut self.limbs_mut()[g * k..(g + 1) * k], lane_mask(lo, hi));
+        }
+    }
+
     pub fn set_to_zero(&mut self) {
         if R::EXACT {
             // This is sound because `fq.encode(fq.zero())` is always zero.
@@ -305,10 +327,12 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
             return;
         }
         if self.fq().is_bitsliced() {
-            let zero = self.fq().zero();
-            for i in 0..self.len() {
-                self.set_entry(i, zero.clone());
-            }
+            // Zero is encoded as all planes clear.
+            self.for_each_group(|group, lane_mask| {
+                for limb in group {
+                    *limb &= !lane_mask;
+                }
+            });
             return;
         }
 
@@ -343,12 +367,21 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
             if R::EXACT {
                 fq.scale_groups(self.limbs_mut(), c);
             } else {
-                // The packed bit-offset masking does not apply to the bit-sliced layout; scale
-                // each entry through the layout-aware gather/scatter.
-                for i in 0..self.len() {
-                    let x = self.entry(i) * c.clone();
-                    self.set_entry(i, x);
-                }
+                self.for_each_group(|group, lane_mask| {
+                    if lane_mask == !0 {
+                        fq.scale_groups(group, c.clone());
+                    } else {
+                        // Scale a copy and keep its lanes inside the slice. Lanes are independent,
+                        // so the copy's other lanes never matter.
+                        let mut scaled = [0; crate::constants::BITS_PER_LIMB];
+                        let scaled = &mut scaled[..group.len()];
+                        scaled.copy_from_slice(group);
+                        fq.scale_groups(scaled, c.clone());
+                        for (limb, new) in group.iter_mut().zip(scaled.iter()) {
+                            *limb = (*new & lane_mask) | (*limb & !lane_mask);
+                        }
+                    }
+                });
             }
             return;
         }
