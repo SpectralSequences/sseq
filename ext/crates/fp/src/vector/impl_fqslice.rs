@@ -1,5 +1,8 @@
 use super::{FqSlice, FqVector, FqVectorBase, Repr};
-use crate::field::{Field, element::FieldElement};
+use crate::{
+    field::{Field, element::FieldElement},
+    limb::Limb,
+};
 
 // Public methods
 
@@ -24,6 +27,25 @@ impl<'a, F: Field> FqSlice<'a, F> {
     #[must_use]
     pub fn to_owned(self) -> FqVector<F> {
         let mut new = FqVector::new(self.fq(), self.len());
+        let fq = self.fq();
+        if fq.is_bitsliced() && self.start().is_multiple_of(fq.entries_per_group()) {
+            // Group-aligned: the groups copy as they are, then the lanes past the end, which may
+            // hold the source's later entries, are cleared in the last group's planes.
+            let n = new.limbs().len();
+            if n > 0 {
+                let from = self.start() / fq.entries_per_group() * fq.limbs_per_group();
+                new.limbs_mut()
+                    .copy_from_slice(&self.limbs()[from..from + n]);
+                let tail = self.len() % fq.entries_per_group();
+                if tail != 0 {
+                    let k = fq.limbs_per_group();
+                    for limb in &mut new.limbs_mut()[n - k..] {
+                        *limb &= ((1 as Limb) << tail) - 1;
+                    }
+                }
+            }
+            return new;
+        }
         if !self.fq().is_bitsliced() && self.start().is_multiple_of(self.fq().entries_per_limb()) {
             let limb_range = self.limb_range();
             new.limbs_mut()[0..limb_range.len()].copy_from_slice(&self.limbs()[limb_range]);

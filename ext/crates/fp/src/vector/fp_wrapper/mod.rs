@@ -509,6 +509,36 @@ mod equality_tests {
         }
     }
 
+    /// Shifting left by whole groups (as augmented matrices drop a segment) or by any amount
+    /// keeps the remaining entries in order.
+    #[test]
+    fn shl_assign_moves_entries() {
+        let primes: &[u32] = if cfg!(feature = "odd-primes") {
+            &[2, 3, 5, 7, 11]
+        } else {
+            &[2]
+        };
+        for &p in primes {
+            let p = ValidPrime::new(p);
+            for len in [1, 63, 64, 65, 130, 200] {
+                for shift in [1_usize, 5, 64, 128, 192, 256] {
+                    // The packed layout of p = 2 only shifts by whole limbs.
+                    if p == 2 && !shift.is_multiple_of(64) {
+                        continue;
+                    }
+                    let entries: Vec<u32> =
+                        (0..len as u32).map(|i| (i * 7 + 3) % p.as_u32()).collect();
+                    let mut v = FpVector::from_slice(p, &entries);
+                    let mut s = v.as_slice_mut();
+                    s.shl_assign(shift);
+                    let kept: Vec<u32> = s.as_slice().iter().collect();
+                    let expected: Vec<u32> = entries.iter().skip(shift).copied().collect();
+                    assert_eq!(kept, expected, "p = {p}, len {len}, shift {shift}");
+                }
+            }
+        }
+    }
+
     /// Writing to a borrowed range copies just that range, leaves the source alone, and the
     /// result converts back to the right owned vector.
     #[test]

@@ -204,7 +204,33 @@ impl<F: Field> FqSliceMut<'_, F> {
     /// TODO: improve efficiency
     pub fn assign(&mut self, other: FqSlice<'_, F>) {
         assert_eq!(self.fq(), other.fq());
-        if self.fq().is_bitsliced() || self.offset() != other.offset() {
+        let fq = self.fq();
+        let epg = fq.entries_per_group();
+        if fq.is_bitsliced() && self.start() % epg == other.start() % epg {
+            // Same lane offset: copy each group's planes, keeping lanes outside the slice.
+            assert_eq!(self.as_slice().len(), other.len());
+            if other.is_empty() {
+                return;
+            }
+            let k = fq.limbs_per_group();
+            let (first_g, o_first_g) = (self.start() / epg, other.start() / epg);
+            let (start, end) = (self.start(), self.end());
+            let last_g = (end - 1) / epg;
+            for g in first_g..=last_g {
+                let lo = if g == first_g { start - g * epg } else { 0 };
+                let hi = if g == last_g { end - g * epg } else { epg };
+                let high: Limb = if hi >= epg { !0 } else { (1 << hi) - 1 };
+                let mask = high & !((1 << lo) - 1);
+                let o = (o_first_g + g - first_g) * k;
+                for j in 0..k {
+                    let src = other.limbs()[o + j];
+                    let dst = &mut self.limbs_mut()[g * k + j];
+                    *dst = (src & mask) | (*dst & !mask);
+                }
+            }
+            return;
+        }
+        if fq.is_bitsliced() || self.offset() != other.offset() {
             self.set_to_zero();
             self.add(other, self.fq().one());
             return;
@@ -239,7 +265,20 @@ impl<F: Field> FqSliceMut<'_, F> {
         if shift == 0 {
             return;
         }
-        if self.fq().is_bitsliced() {
+        let fq = self.fq();
+        if self.start() == 0 && shift.is_multiple_of(fq.entries_per_group()) {
+            // Whole groups move down as they are, as augmented-matrix segments do: they are
+            // padded to group boundaries. For F_2 a group is one limb.
+            let limb_shift = shift / fq.entries_per_group() * fq.limbs_per_group();
+            *self.end_mut() = self.end().saturating_sub(shift);
+            let new_num_limbs = fq.number(self.end());
+            if new_num_limbs > 0 {
+                self.limbs_mut()
+                    .copy_within(limb_shift..limb_shift + new_num_limbs, 0);
+            }
+            return;
+        }
+        if fq.is_bitsliced() {
             // The packed limb-move trick assumes an entry is a contiguous bitfield, which the
             // bit-sliced layout breaks. Move entries down one at a time via gather/scatter:
             // reading `i + shift` strictly ahead of writing `i` keeps it correct in place.

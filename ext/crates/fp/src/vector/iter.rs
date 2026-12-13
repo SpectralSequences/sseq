@@ -166,9 +166,12 @@ impl<F: Field> ExactSizeIterator for FqVectorIterator<'_, F> {
 pub struct FqVectorNonZeroIterator<'a, F> {
     fq: F,
     limbs: &'a [Limb],
-    // Bit-sliced path: `start` is the slice's absolute start; `idx` is the relative cursor.
+    // Bit-sliced path: `start` is the slice's absolute start; `group` is the group being scanned
+    // and `pending` its nonzero lanes not yet returned.
     bitsliced: bool,
     start: usize,
+    group: usize,
+    pending: Limb,
     // Shared/packed path state.
     limb_index: usize,
     cur_limb_entries_left: usize,
@@ -185,17 +188,23 @@ impl<'a, F: Field> FqVectorNonZeroIterator<'a, F> {
         let limbs = vec.into_limbs();
 
         if dim == 0 || fq.is_bitsliced() {
-            return Self {
+            let mut iter = Self {
                 fq,
                 limbs,
                 bitsliced: fq.is_bitsliced(),
                 start,
+                group: start / fq.entries_per_group(),
+                pending: 0,
                 limb_index: 0,
                 cur_limb_entries_left: 0,
                 cur_limb: 0,
                 idx: 0,
                 dim,
             };
+            if dim > 0 && iter.bitsliced {
+                iter.pending = iter.nonzero_lanes(iter.group);
+            }
+            return iter;
         }
 
         let entries_per_limb = fq.entries_per_limb();
@@ -207,6 +216,8 @@ impl<'a, F: Field> FqVectorNonZeroIterator<'a, F> {
             limbs,
             bitsliced: false,
             start,
+            group: 0,
+            pending: 0,
             limb_index: pair.limb,
             cur_limb_entries_left,
             cur_limb,
@@ -216,21 +227,46 @@ impl<'a, F: Field> FqVectorNonZeroIterator<'a, F> {
     }
 }
 
+impl<F: Field> FqVectorNonZeroIterator<'_, F> {
+    /// The lanes of group `g` holding nonzero entries of the slice: the OR of its planes, since
+    /// zero is encoded with every plane clear, restricted to the lanes inside the slice.
+    fn nonzero_lanes(&self, g: usize) -> Limb {
+        let epg = self.fq.entries_per_group();
+        let k = self.fq.limbs_per_group();
+        let lanes = self.limbs[g * k..(g + 1) * k]
+            .iter()
+            .fold(0, |acc, &plane| acc | plane);
+        let end = self.start + self.dim;
+        let lo = self.start.saturating_sub(g * epg);
+        let hi = (end - g * epg).min(epg);
+        let high: Limb = if hi >= epg { !0 } else { (1 << hi) - 1 };
+        lanes & high & !((1 << lo) - 1)
+    }
+}
+
 impl<F: Field> Iterator for FqVectorNonZeroIterator<'_, F> {
     type Item = (usize, FieldElement<F>);
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.bitsliced {
-            let zero = self.fq.zero();
-            while self.idx < self.dim {
-                let value = gather_at(self.fq, self.limbs, self.start + self.idx);
-                let cur = self.idx;
-                self.idx += 1;
-                if value != zero {
-                    return Some((cur, value));
-                }
+            if self.dim == 0 {
+                return None;
             }
-            return None;
+            let epg = self.fq.entries_per_group();
+            let last_group = (self.start + self.dim - 1) / epg;
+            while self.pending == 0 {
+                if self.group >= last_group {
+                    return None;
+                }
+                self.group += 1;
+                self.pending = self.nonzero_lanes(self.group);
+            }
+            let lane = self.pending.trailing_zeros() as usize;
+            self.pending &= self.pending - 1;
+            let k = self.fq.limbs_per_group();
+            let group = &self.limbs[self.group * k..(self.group + 1) * k];
+            let value = self.fq.gather(group, lane);
+            return Some((self.group * epg + lane - self.start, value));
         }
 
         let bit_length: usize = self.fq.bit_length();
