@@ -131,6 +131,9 @@ impl<R: Repr, F: Field> FqVectorBase<R, F> {
         if R::EXACT {
             return self.limbs().iter().all(|&x| x == 0);
         }
+        if self.fq().is_bitsliced() {
+            return self.iter_nonzero().next().is_none();
+        }
 
         let limb_range = self.limb_range();
         if limb_range.is_empty() {
@@ -158,12 +161,11 @@ impl<R: Repr, F: Field> FqVectorBase<R, F> {
             index,
             self.len()
         );
-        let bit_mask = self.fq().bitmask();
-        let limb_index = self.fq().limb_bit_index_pair(index + self.start());
-        let mut result = self.limbs()[limb_index.limb];
-        result >>= limb_index.bit_index;
-        result &= bit_mask;
-        self.fq().decode(result)
+        let fq = self.fq();
+        let idx = index + self.start();
+        let lpg = fq.limbs_per_group();
+        let base = fq.group_of(idx) * lpg;
+        fq.gather(&self.limbs()[base..base + lpg], fq.lane_of(idx))
     }
 
     // Repr accessors
@@ -231,26 +233,29 @@ impl<R: Repr, F: Field> FqVectorBase<R, F> {
 }
 
 impl<R: Repr, F: Field> FqVectorBase<R, F> {
-    /// Whether the first entry sits at the start of a limb, so the entries are packed in the
+    /// Whether the first entry sits at the start of a group, so the entries are laid out in the
     /// limbs exactly as in an owned vector.
-    fn starts_on_limb(&self) -> bool {
-        self.start().is_multiple_of(self.fq().entries_per_limb())
+    fn starts_on_group(&self) -> bool {
+        self.start().is_multiple_of(self.fq().entries_per_group())
     }
 
-    /// The limbs holding the entries, with the bits of the last limb past the end cleared.
-    /// Only meaningful when [`Self::starts_on_limb`] holds.
+    /// The limbs holding the entries, with the lanes of the last group past the end cleared in
+    /// every plane. Only meaningful when [`Self::starts_on_group`] holds.
     fn packed_limbs(&self) -> impl Iterator<Item = Limb> + '_ {
+        let fq = self.fq();
         let range = self.limb_range();
-        let last = range.end.wrapping_sub(1);
-        let mask = if range.is_empty() {
-            0
+        let last_group = range.end.saturating_sub(fq.limbs_per_group());
+        let tail_lanes =
+            self.end() - fq.group_of(self.end().saturating_sub(1)) * fq.entries_per_group();
+        let mask = if tail_lanes >= crate::constants::BITS_PER_LIMB {
+            !0
         } else {
-            self.max_limb_mask()
+            ((1 as Limb) << tail_lanes) - 1
         };
         self.limbs()[range.clone()]
             .iter()
             .zip(range)
-            .map(move |(&limb, i)| if i == last { limb & mask } else { limb })
+            .map(move |(&limb, i)| if i >= last_group { limb & mask } else { limb })
     }
 }
 
@@ -261,7 +266,7 @@ impl<R1: Repr, R2: Repr, F: Field> PartialEq<FqVectorBase<R2, F>> for FqVectorBa
         if self.fq() != other.fq() || self.len() != other.len() {
             return false;
         }
-        if self.starts_on_limb() && other.starts_on_limb() {
+        if self.starts_on_group() && other.starts_on_group() {
             self.packed_limbs().eq(other.packed_limbs())
         } else {
             self.iter().eq(other.iter())
@@ -277,7 +282,7 @@ impl<R: Repr, F: Field> std::hash::Hash for FqVectorBase<R, F> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.fq().hash(state);
         self.len().hash(state);
-        if self.starts_on_limb() {
+        if self.starts_on_group() {
             self.packed_limbs().for_each(|limb| limb.hash(state));
         } else {
             let packed = self.as_slice().to_owned();
@@ -297,6 +302,13 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
         if R::EXACT {
             // This is sound because `fq.encode(fq.zero())` is always zero.
             self.limbs_mut().fill(0);
+            return;
+        }
+        if self.fq().is_bitsliced() {
+            let zero = self.fq().zero();
+            for i in 0..self.len() {
+                self.set_entry(i, zero.clone());
+            }
             return;
         }
 
@@ -324,6 +336,20 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
         }
 
         if fq.q() == 2 {
+            return;
+        }
+
+        if fq.is_bitsliced() {
+            if R::EXACT {
+                fq.scale_groups(self.limbs_mut(), c);
+            } else {
+                // The packed bit-offset masking does not apply to the bit-sliced layout; scale
+                // each entry through the layout-aware gather/scatter.
+                for i in 0..self.len() {
+                    let x = self.entry(i) * c.clone();
+                    self.set_entry(i, x);
+                }
+            }
             return;
         }
 
@@ -364,13 +390,12 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
         assert_eq!(self.fq(), value.field());
         assert!(index < self.len());
 
-        let bit_mask = self.fq().bitmask();
-        let limb_index = self.fq().limb_bit_index_pair(index + self.start());
-
-        let mut result = self.limbs()[limb_index.limb];
-        result &= !(bit_mask << limb_index.bit_index);
-        result |= self.fq().encode(value) << limb_index.bit_index;
-        self.limbs_mut()[limb_index.limb] = result;
+        let fq = self.fq();
+        let idx = index + self.start();
+        let lpg = fq.limbs_per_group();
+        let base = fq.group_of(idx) * lpg;
+        let lane = fq.lane_of(idx);
+        fq.scatter(&mut self.limbs_mut()[base..base + lpg], lane, value);
     }
 
     pub fn add_basis_element(&mut self, index: usize, value: FieldElement<F>) {
