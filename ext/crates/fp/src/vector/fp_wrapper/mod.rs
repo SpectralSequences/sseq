@@ -12,7 +12,7 @@
 //! we can't simply define `type FpVector = FqVector<Fp<2>>` like we previously did: we need to use
 //! a transparent wrapper.
 
-use std::{convert::TryInto, io};
+use std::{borrow::Cow, convert::TryInto, io};
 
 use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -45,7 +45,7 @@ use macros_2::{dispatch_struct, dispatch_vector, impl_try_into, use_primes};
 
 use_primes!();
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone)]
 pub enum FpVectorBase<R> {
     _2(FqVectorBase<R, Fp<P2>>),
     #[cfg(feature = "odd-primes")]
@@ -58,9 +58,51 @@ pub enum FpVectorBase<R> {
     Big(FqVectorBase<R, Fp<ValidPrime>>),
 }
 
+/// Vectors are equal when they are over the same prime and have the same entries, whatever their
+/// storage.
+impl<R1: Repr, R2: Repr> PartialEq<FpVectorBase<R2>> for FpVectorBase<R1> {
+    fn eq(&self, other: &FpVectorBase<R2>) -> bool {
+        match (self, other) {
+            (Self::_2(x), FpVectorBase::_2(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::_3(x), FpVectorBase::_3(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::_5(x), FpVectorBase::_5(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::_7(x), FpVectorBase::_7(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::Big(x), FpVectorBase::Big(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            _ => false,
+        }
+    }
+}
+
+impl<R: Repr> Eq for FpVectorBase<R> {}
+
+/// Consistent with [`PartialEq`]: equal vectors are over the same prime, so share a variant.
+impl<R: Repr> std::hash::Hash for FpVectorBase<R> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::_2(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::_3(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::_5(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::_7(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::Big(x) => x.hash(state),
+        }
+    }
+}
+
 pub type FpVector = FpVectorBase<Vec<Limb>>;
 pub type FpSlice<'a> = FpVectorBase<&'a [Limb]>;
 pub type FpSliceMut<'a> = FpVectorBase<&'a mut [Limb]>;
+/// A vector that is either owned or borrowed, copied only when written to, as with
+/// [`Cow`](std::borrow::Cow).
+pub type FpCow<'a> = FpVectorBase<Cow<'a, [Limb]>>;
 
 dispatch_struct! {
     pub FpVectorIterator<'a> from FqVectorIterator
@@ -145,6 +187,57 @@ impl<'a> FpSlice<'a> {
         pub fn @first_nonzero(&self) -> (Option<(usize, u32)>);
         pub fn restrict(self, start: usize, end: usize) -> (dispatch FpSlice<'a>);
         pub fn to_owned(self) -> (dispatch FpVector);
+        pub fn into_cow(self) -> (dispatch FpCow<'a>);
+    }
+}
+
+impl FpVector {
+    /// This vector as a copy-on-write vector that owns its limbs, without copying.
+    pub fn into_cow<'a>(self) -> FpCow<'a> {
+        match self {
+            Self::_2(x) => FpCow::_2(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::_3(x) => FpCow::_3(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::_5(x) => FpCow::_5(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::_7(x) => FpCow::_7(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::Big(x) => FpCow::Big(x.into_cow()),
+        }
+    }
+}
+
+impl<'a> FpCow<'a> {
+    dispatch_vector! {
+        pub fn into_owned(self) -> (dispatch FpVector);
+        pub fn to_mut(&mut self) -> (dispatch FpSliceMut<'_>);
+    }
+}
+
+impl From<FpVector> for FpCow<'_> {
+    fn from(v: FpVector) -> Self {
+        v.into_cow()
+    }
+}
+
+impl<'a> From<FpSlice<'a>> for FpCow<'a> {
+    fn from(v: FpSlice<'a>) -> Self {
+        v.into_cow()
+    }
+}
+
+/// Written as the [`FpVector`] with the same entries.
+impl Serialize for FpCow<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().to_owned().serialize(serializer)
+    }
+}
+
+/// Read as an owned [`FpVector`].
+impl<'de> Deserialize<'de> for FpCow<'_> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        FpVector::deserialize(deserializer).map(FpVector::into_cow)
     }
 }
 
@@ -366,5 +459,77 @@ mod tests {
             }
         }
         assert!(diffs.is_empty(), "{}", diffs_str);
+    }
+}
+
+#[cfg(test)]
+mod equality_tests {
+    use std::hash::{BuildHasher, RandomState};
+
+    use super::*;
+
+    /// A vector equals the same entries sitting at any offset inside a larger buffer, in both
+    /// directions and with the same hash, and differs once an entry differs.
+    #[test]
+    fn equal_across_storage_and_offset() {
+        let primes: &[u32] = if cfg!(feature = "odd-primes") {
+            &[2, 3, 5, 7, 11]
+        } else {
+            &[2]
+        };
+        let hasher = RandomState::new();
+        for &p in primes {
+            let p = ValidPrime::new(p);
+            let len = 150;
+            let entries: Vec<u32> = (0..len as u32).map(|i| (i * 7 + 3) % p.as_u32()).collect();
+            let v = FpVector::from_slice(p, &entries);
+            for offset in [0, 1, 5, 63, 64, 70] {
+                let mut big = FpVector::new(p, offset + len + 9);
+                for (i, &e) in entries.iter().enumerate() {
+                    big.set_entry(offset + i, e);
+                }
+                let s = big.slice(offset, offset + len);
+                assert!(s == v && v == s, "p = {p}, offset {offset}");
+                assert_eq!(
+                    hasher.hash_one(s),
+                    hasher.hash_one(&v),
+                    "p = {p}, offset {offset}"
+                );
+
+                big.set_entry(offset + 17, (entries[17] + 1) % p.as_u32());
+                assert!(
+                    big.slice(offset, offset + len) != v,
+                    "p = {p}, offset {offset}"
+                );
+            }
+        }
+    }
+
+    /// Writing to a borrowed range copies just that range, leaves the source alone, and the
+    /// result converts back to the right owned vector.
+    #[test]
+    fn cow_copies_only_on_write() {
+        let p = ValidPrime::new(2);
+        let entries: Vec<u32> = (0..300).map(|i| u32::from(i % 3 == 0)).collect();
+        let source = FpVector::from_slice(p, &entries);
+        let (start, end) = (70, 230);
+
+        let mut cow = source.slice(start, end).into_cow();
+        assert!(cow == source.slice(start, end));
+        assert_eq!(
+            cow.clone().into_owned(),
+            source.slice(start, end).to_owned()
+        );
+
+        cow.to_mut().set_entry(5, 1 - entries[start + 5]);
+        assert_eq!(cow.len(), end - start);
+        assert_eq!(cow.entry(5), 1 - entries[start + 5]);
+        assert_eq!(source.entry(start + 5), entries[start + 5]);
+        for i in (0..end - start).filter(|&i| i != 5) {
+            assert_eq!(cow.entry(i), entries[start + i]);
+        }
+
+        let owned = FpVector::from_slice(p, &entries).into_cow();
+        assert_eq!(owned.into_owned(), source);
     }
 }

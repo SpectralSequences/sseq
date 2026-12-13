@@ -36,7 +36,7 @@ impl<T: DerefMut<Target = [Limb]>> ReprMut for T {}
 ///   a (mutable) slice will hold a (mutable) reference, etc. This allows for more exotic storage
 ///   options such as `Cow` or `Arc`.
 /// - `F` is the underlying field.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone)]
 pub struct FqVectorBase<R, F> {
     fq: F,
     limbs: R,
@@ -47,6 +47,7 @@ pub struct FqVectorBase<R, F> {
 pub type FqVector<F> = FqVectorBase<Vec<Limb>, F>;
 pub type FqSlice<'a, F> = FqVectorBase<&'a [Limb], F>;
 pub type FqSliceMut<'a, F> = FqVectorBase<&'a mut [Limb], F>;
+/// A vector that is either owned or borrowed, copied only when written to.
 pub type FqCow<'a, F> = FqVectorBase<Cow<'a, [Limb]>, F>;
 
 // Accessors
@@ -199,6 +200,62 @@ impl<R: Repr, F: Field> FqVectorBase<R, F> {
             )
         } else {
             (self.min_limb_mask(), self.max_limb_mask())
+        }
+    }
+}
+
+impl<R: Repr, F: Field> FqVectorBase<R, F> {
+    /// Whether the first entry sits at the start of a limb, so the entries are packed in the
+    /// limbs exactly as in an owned vector.
+    fn starts_on_limb(&self) -> bool {
+        self.start().is_multiple_of(self.fq().entries_per_limb())
+    }
+
+    /// The limbs holding the entries, with the bits of the last limb past the end cleared.
+    /// Only meaningful when [`Self::starts_on_limb`] holds.
+    fn packed_limbs(&self) -> impl Iterator<Item = Limb> + '_ {
+        let range = self.limb_range();
+        let last = range.end.wrapping_sub(1);
+        let mask = if range.is_empty() {
+            0
+        } else {
+            self.max_limb_mask()
+        };
+        self.limbs()[range.clone()]
+            .iter()
+            .zip(range)
+            .map(move |(&limb, i)| if i == last { limb & mask } else { limb })
+    }
+}
+
+/// Vectors are equal when they have the same field, length and entries, whatever their storage
+/// and wherever their entries start.
+impl<R1: Repr, R2: Repr, F: Field> PartialEq<FqVectorBase<R2, F>> for FqVectorBase<R1, F> {
+    fn eq(&self, other: &FqVectorBase<R2, F>) -> bool {
+        if self.fq() != other.fq() || self.len() != other.len() {
+            return false;
+        }
+        if self.starts_on_limb() && other.starts_on_limb() {
+            self.packed_limbs().eq(other.packed_limbs())
+        } else {
+            self.iter().eq(other.iter())
+        }
+    }
+}
+
+impl<R: Repr, F: Field> Eq for FqVectorBase<R, F> {}
+
+/// Hashes the field, the length and the entries as packed from the start of a limb, so that
+/// vectors equal under [`PartialEq`] hash alike whatever their storage.
+impl<R: Repr, F: Field> std::hash::Hash for FqVectorBase<R, F> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.fq().hash(state);
+        self.len().hash(state);
+        if self.starts_on_limb() {
+            self.packed_limbs().for_each(|limb| limb.hash(state));
+        } else {
+            let packed = self.as_slice().to_owned();
+            packed.packed_limbs().for_each(|limb| limb.hash(state));
         }
     }
 }
@@ -406,6 +463,50 @@ impl<F: Field> FqVector<F> {
 impl<'a, F: Field> FqSlice<'a, F> {
     pub(super) fn into_limbs(self) -> &'a [Limb] {
         self.limbs
+    }
+
+    /// Borrows these entries as a copy-on-write vector, without copying.
+    pub fn into_cow(self) -> FqCow<'a, F> {
+        FqCow::_new(self.fq, Cow::Borrowed(self.limbs), self.start, self.end)
+    }
+}
+
+impl<F: Field> FqVector<F> {
+    /// This vector as a copy-on-write vector that owns its limbs, without copying.
+    pub fn into_cow<'a>(self) -> FqCow<'a, F> {
+        FqCow::_new(self.fq, Cow::Owned(self.limbs), self.start, self.end)
+    }
+}
+
+impl<F: Field> FqCow<'_, F> {
+    /// Whether this owns its limbs, packed from the first limb as in an [`FqVector`].
+    fn is_owned_vector(&self) -> bool {
+        matches!(self.limbs, Cow::Owned(_)) && self.start == 0
+    }
+
+    /// The entries as an owned vector. Owned limbs are reused; borrowed ones are copied, and
+    /// only the limbs holding the entries.
+    pub fn into_owned(self) -> FqVector<F> {
+        if self.is_owned_vector() {
+            FqVector::from_raw_parts(self.fq, self.end, self.limbs.into_owned())
+        } else {
+            self.as_slice().to_owned()
+        }
+    }
+
+    /// The entries, mutably. Borrowed entries are first copied into owned limbs, and only the
+    /// limbs holding them, not the whole buffer they were borrowed from.
+    pub fn to_mut(&mut self) -> FqSliceMut<'_, F> {
+        if !self.is_owned_vector() {
+            let owned = self.as_slice().to_owned();
+            *self = owned.into_cow();
+        }
+        let len = self.len();
+        let fq = self.fq;
+        let Cow::Owned(limbs) = &mut self.limbs else {
+            unreachable!("made owned above")
+        };
+        FqSliceMut::_new(fq, limbs.as_mut_slice(), 0, len)
     }
 }
 

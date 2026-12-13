@@ -323,3 +323,21 @@ fn quasi_inverse_p2_json_format() {
         }"#]]
     .assert_eq(&s);
 }
+
+/// An `FpCow` serializes exactly as the owned vector with its entries, borrowed or not, and reads
+/// back equal.
+#[test]
+fn fp_cow_serializes_as_vector() {
+    use fp::vector::FpCow;
+
+    let p = ValidPrime::new(2);
+    let source = FpVector::from_slice(p, &[1, 0, 1, 1, 0, 1, 0, 0, 1]);
+    let cow = source.slice(3, 8).into_cow();
+    let json = serde_json::to_string(&cow).unwrap();
+    assert_eq!(
+        json,
+        serde_json::to_string(&source.slice(3, 8).to_owned()).unwrap()
+    );
+    let back: FpCow = serde_json::from_str(&json).unwrap();
+    assert!(back == cow);
+}
