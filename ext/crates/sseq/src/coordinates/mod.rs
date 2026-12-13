@@ -12,7 +12,7 @@ pub mod ordered;
 pub mod range;
 
 pub type Bidegree = MultiDegree<2>;
-pub type BidegreeElement = MultiDegreeElement<2>;
+pub type BidegreeElement<'a> = MultiDegreeElement<'a, 2>;
 pub type BidegreeGenerator = MultiDegreeGenerator<2>;
 pub type OrderedBidegree<O> = OrderedMultiDegree<2, O>;
 
