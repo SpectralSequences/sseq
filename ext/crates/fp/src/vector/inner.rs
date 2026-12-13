@@ -16,13 +16,35 @@ use crate::{
     prime::{Prime, ValidPrime},
 };
 
-pub trait Repr: Deref<Target = [Limb]> {}
+/// Storage for the limbs of a vector.
+pub trait Repr: Deref<Target = [Limb]> {
+    /// Whether the limbs always hold exactly the entries, packed from the first limb, with the
+    /// unused bits of the last limb zero. Such storage takes fast paths that touch every limb
+    /// unmasked.
+    const EXACT: bool = false;
+}
 
-impl<T: Deref<Target = [Limb]>> Repr for T {}
+/// An owned vector's limbs are exactly its entries.
+impl Repr for Vec<Limb> {
+    const EXACT: bool = true;
+}
 
-pub trait ReprMut: DerefMut<Target = [Limb]> {}
+impl Repr for &[Limb] {}
 
-impl<T: DerefMut<Target = [Limb]>> ReprMut for T {}
+impl Repr for &mut [Limb] {}
+
+impl Repr for Cow<'_, [Limb]> {}
+
+impl Repr for Box<[Limb]> {}
+
+impl Repr for std::sync::Arc<[Limb]> {}
+
+impl Repr for std::rc::Rc<[Limb]> {}
+
+/// Storage whose limbs can be written.
+pub trait ReprMut: Repr + DerefMut<Target = [Limb]> {}
+
+impl<T: Repr + DerefMut<Target = [Limb]>> ReprMut for T {}
 
 /// A vector over a finite field.
 ///
@@ -106,6 +128,10 @@ impl<R: Repr, F: Field> FqVectorBase<R, F> {
     }
 
     pub fn is_zero(&self) -> bool {
+        if R::EXACT {
+            return self.limbs().iter().all(|&x| x == 0);
+        }
+
         let limb_range = self.limb_range();
         if limb_range.is_empty() {
             return true;
@@ -268,6 +294,12 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
     }
 
     pub fn set_to_zero(&mut self) {
+        if R::EXACT {
+            // This is sound because `fq.encode(fq.zero())` is always zero.
+            self.limbs_mut().fill(0);
+            return;
+        }
+
         let limb_range = self.limb_range();
         if limb_range.is_empty() {
             return;
@@ -292,6 +324,14 @@ impl<R: ReprMut, F: Field> FqVectorBase<R, F> {
         }
 
         if fq.q() == 2 {
+            return;
+        }
+
+        if R::EXACT {
+            for limb in self.limbs_mut() {
+                *limb = fq.fma_limb(0, *limb, c.clone());
+            }
+            self.reduce_limbs();
             return;
         }
 
