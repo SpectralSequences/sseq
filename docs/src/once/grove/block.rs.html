@@ -74,61 +74,61 @@
 <a href=#49 id=49 data-nosnippet>49</a>
 <a href=#50 id=50 data-nosnippet>50</a>    <span class="doccomment">/// Initialize the block with a given size.
 <a href=#51 id=51 data-nosnippet>51</a>    ///
-<a href=#52 id=52 data-nosnippet>52</a>    /// # Safety
-<a href=#53 id=53 data-nosnippet>53</a>    ///
-<a href=#54 id=54 data-nosnippet>54</a>    /// For any given block, this method must always be called with the same size.
-<a href=#55 id=55 data-nosnippet>55</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">unsafe fn </span>init(<span class="kw-2">&amp;</span><span class="self">self</span>, size: NonZero&lt;usize&gt;) {
-<a href=#56 id=56 data-nosnippet>56</a>        <span class="kw">if </span><span class="self">self</span>.data.load(Ordering::Relaxed).is_null() {
-<a href=#57 id=57 data-nosnippet>57</a>            <span class="comment">// We need to initialize the block
-<a href=#58 id=58 data-nosnippet>58</a>
-<a href=#59 id=59 data-nosnippet>59</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>data_buffer = ManuallyDrop::new(zeroed_vec::&lt;E&gt;(size.get()));
-<a href=#60 id=60 data-nosnippet>60</a>            <span class="kw">let </span>data_ptr = data_buffer.as_mut_ptr();
-<a href=#61 id=61 data-nosnippet>61</a>
-<a href=#62 id=62 data-nosnippet>62</a>            <span class="comment">// We can use `Relaxed` here because we will release-store the data pointer, and so any
-<a href=#63 id=63 data-nosnippet>63</a>            // aquire-load of the data pointer will also see the instructions before it, in
-<a href=#64 id=64 data-nosnippet>64</a>            // particular this store.
-<a href=#65 id=65 data-nosnippet>65</a>            //
-<a href=#66 id=66 data-nosnippet>66</a>            // Note that potentially many threads could be trying to initialize the block at the
-<a href=#67 id=67 data-nosnippet>67</a>            // same time, and execute this store. This is not a problem, since by assumption all
-<a href=#68 id=68 data-nosnippet>68</a>            // those threads will attempt to store the same value.
-<a href=#69 id=69 data-nosnippet>69</a>            </span><span class="self">self</span>.len.store(size.get(), Ordering::Relaxed);
-<a href=#70 id=70 data-nosnippet>70</a>
-<a href=#71 id=71 data-nosnippet>71</a>            <span class="comment">// `Release` means that any thread that sees the data pointer will also see the size. We
-<a href=#72 id=72 data-nosnippet>72</a>            // can use `Relaxed` for the failure case because we don't need to synchronize with any
-<a href=#73 id=73 data-nosnippet>73</a>            // other atomic operation.
-<a href=#74 id=74 data-nosnippet>74</a>            </span><span class="kw">if </span><span class="self">self
-<a href=#75 id=75 data-nosnippet>75</a>                </span>.data
-<a href=#76 id=76 data-nosnippet>76</a>                .compare_exchange(
-<a href=#77 id=77 data-nosnippet>77</a>                    std::ptr::null_mut(),
-<a href=#78 id=78 data-nosnippet>78</a>                    data_ptr,
-<a href=#79 id=79 data-nosnippet>79</a>                    Ordering::Release,
-<a href=#80 id=80 data-nosnippet>80</a>                    Ordering::Relaxed,
-<a href=#81 id=81 data-nosnippet>81</a>                )
-<a href=#82 id=82 data-nosnippet>82</a>                .is_err()
-<a href=#83 id=83 data-nosnippet>83</a>            {
-<a href=#84 id=84 data-nosnippet>84</a>                <span class="comment">// Another thread initialized the block before us
-<a href=#85 id=85 data-nosnippet>85</a>                // Safety: this is the last use of `data_buffer`
-<a href=#86 id=86 data-nosnippet>86</a>                </span><span class="kw">unsafe </span>{ ManuallyDrop::drop(<span class="kw-2">&amp;mut </span>data_buffer) };
-<a href=#87 id=87 data-nosnippet>87</a>            }
-<a href=#88 id=88 data-nosnippet>88</a>        }
-<a href=#89 id=89 data-nosnippet>89</a>    }
-<a href=#90 id=90 data-nosnippet>90</a>
-<a href=#91 id=91 data-nosnippet>91</a>    <span class="comment">// **NOTE**: The following methods load the data pointer with `Acquire` ordering. If we
-<a href=#92 id=92 data-nosnippet>92</a>    // strengthen the safety contract to require that the initialized state was *observed* by the
-<a href=#93 id=93 data-nosnippet>93</a>    // caller, we could use `Relaxed` ordering here. In practice, this struct is only used by
-<a href=#94 id=94 data-nosnippet>94</a>    // `Grove`, which does always call `init` first, so this is entirely reasonable. However, it
-<a href=#95 id=95 data-nosnippet>95</a>    // seems to hit this bug in loom: https://github.com/tokio-rs/loom/issues/260
-<a href=#96 id=96 data-nosnippet>96</a>    //
-<a href=#97 id=97 data-nosnippet>97</a>    // The performance hit seems to be negligible, and the correctness checks that loom offer are
-<a href=#98 id=98 data-nosnippet>98</a>    // more important, so we stick with `Acquire` for now.
-<a href=#99 id=99 data-nosnippet>99</a>
-<a href=#100 id=100 data-nosnippet>100</a>    </span><span class="doccomment">/// Return the element at the given index.
-<a href=#101 id=101 data-nosnippet>101</a>    ///
-<a href=#102 id=102 data-nosnippet>102</a>    /// # Safety
-<a href=#103 id=103 data-nosnippet>103</a>    ///
-<a href=#104 id=104 data-nosnippet>104</a>    /// The block must be initialized, and `index` within it.
-<a href=#105 id=105 data-nosnippet>105</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">unsafe fn </span>entry(<span class="kw-2">&amp;</span><span class="self">self</span>, index: usize) -&gt; <span class="kw-2">&amp;</span>E {
-<a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">let </span>data_ptr = <span class="self">self</span>.data.load(Ordering::Acquire);
+<a href=#52 id=52 data-nosnippet>52</a>    /// On return, the block's initialization happens-before everything the calling thread does next,
+<a href=#53 id=53 data-nosnippet>53</a>    /// whichever thread initialized it.
+<a href=#54 id=54 data-nosnippet>54</a>    ///
+<a href=#55 id=55 data-nosnippet>55</a>    /// # Safety
+<a href=#56 id=56 data-nosnippet>56</a>    ///
+<a href=#57 id=57 data-nosnippet>57</a>    /// For any given block, this method must always be called with the same size.
+<a href=#58 id=58 data-nosnippet>58</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">unsafe fn </span>init(<span class="kw-2">&amp;</span><span class="self">self</span>, size: NonZero&lt;usize&gt;) {
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="comment">// If another thread initialized the block, this load is our only synchronization with its
+<a href=#60 id=60 data-nosnippet>60</a>        // writes to the buffer.
+<a href=#61 id=61 data-nosnippet>61</a>        </span><span class="kw">if </span><span class="self">self</span>.data.load(Ordering::Acquire).is_null() {
+<a href=#62 id=62 data-nosnippet>62</a>            <span class="comment">// We need to initialize the block
+<a href=#63 id=63 data-nosnippet>63</a>
+<a href=#64 id=64 data-nosnippet>64</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>data_buffer = ManuallyDrop::new(zeroed_vec::&lt;E&gt;(size.get()));
+<a href=#65 id=65 data-nosnippet>65</a>            <span class="kw">let </span>data_ptr = data_buffer.as_mut_ptr();
+<a href=#66 id=66 data-nosnippet>66</a>
+<a href=#67 id=67 data-nosnippet>67</a>            <span class="comment">// We can use `Relaxed` here because we will release-store the data pointer, and so any
+<a href=#68 id=68 data-nosnippet>68</a>            // aquire-load of the data pointer will also see the instructions before it, in
+<a href=#69 id=69 data-nosnippet>69</a>            // particular this store.
+<a href=#70 id=70 data-nosnippet>70</a>            //
+<a href=#71 id=71 data-nosnippet>71</a>            // Note that potentially many threads could be trying to initialize the block at the
+<a href=#72 id=72 data-nosnippet>72</a>            // same time, and execute this store. This is not a problem, since by assumption all
+<a href=#73 id=73 data-nosnippet>73</a>            // those threads will attempt to store the same value.
+<a href=#74 id=74 data-nosnippet>74</a>            </span><span class="self">self</span>.len.store(size.get(), Ordering::Relaxed);
+<a href=#75 id=75 data-nosnippet>75</a>
+<a href=#76 id=76 data-nosnippet>76</a>            <span class="comment">// `Release` means that any thread that acquires the data pointer also sees the size and
+<a href=#77 id=77 data-nosnippet>77</a>            // the buffer. On failure another thread won the race, and `Acquire` synchronizes with
+<a href=#78 id=78 data-nosnippet>78</a>            // its successful `Release` exchange.
+<a href=#79 id=79 data-nosnippet>79</a>            </span><span class="kw">if </span><span class="self">self
+<a href=#80 id=80 data-nosnippet>80</a>                </span>.data
+<a href=#81 id=81 data-nosnippet>81</a>                .compare_exchange(
+<a href=#82 id=82 data-nosnippet>82</a>                    std::ptr::null_mut(),
+<a href=#83 id=83 data-nosnippet>83</a>                    data_ptr,
+<a href=#84 id=84 data-nosnippet>84</a>                    Ordering::Release,
+<a href=#85 id=85 data-nosnippet>85</a>                    Ordering::Acquire,
+<a href=#86 id=86 data-nosnippet>86</a>                )
+<a href=#87 id=87 data-nosnippet>87</a>                .is_err()
+<a href=#88 id=88 data-nosnippet>88</a>            {
+<a href=#89 id=89 data-nosnippet>89</a>                <span class="comment">// Another thread initialized the block before us
+<a href=#90 id=90 data-nosnippet>90</a>                // Safety: this is the last use of `data_buffer`
+<a href=#91 id=91 data-nosnippet>91</a>                </span><span class="kw">unsafe </span>{ ManuallyDrop::drop(<span class="kw-2">&amp;mut </span>data_buffer) };
+<a href=#92 id=92 data-nosnippet>92</a>            }
+<a href=#93 id=93 data-nosnippet>93</a>        }
+<a href=#94 id=94 data-nosnippet>94</a>    }
+<a href=#95 id=95 data-nosnippet>95</a>
+<a href=#96 id=96 data-nosnippet>96</a>    <span class="doccomment">/// Return the element at the given index.
+<a href=#97 id=97 data-nosnippet>97</a>    ///
+<a href=#98 id=98 data-nosnippet>98</a>    /// # Safety
+<a href=#99 id=99 data-nosnippet>99</a>    ///
+<a href=#100 id=100 data-nosnippet>100</a>    /// This thread must have acquired the block's initialization, by calling [`Self::init`] or by
+<a href=#101 id=101 data-nosnippet>101</a>    /// seeing [`Self::is_init`] return `true`, and `index` must be in bounds. Seeing a non-null
+<a href=#102 id=102 data-nosnippet>102</a>    /// pointer through a `Relaxed` load is not enough.
+<a href=#103 id=103 data-nosnippet>103</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">unsafe fn </span>entry(<span class="kw-2">&amp;</span><span class="self">self</span>, index: usize) -&gt; <span class="kw-2">&amp;</span>E {
+<a href=#104 id=104 data-nosnippet>104</a>        <span class="comment">// The caller has already acquire-loaded the non-null pointer, and the pointer never changes
+<a href=#105 id=105 data-nosnippet>105</a>        // once set.
+<a href=#106 id=106 data-nosnippet>106</a>        </span><span class="kw">let </span>data_ptr = <span class="self">self</span>.data.load(Ordering::Relaxed);
 <a href=#107 id=107 data-nosnippet>107</a>        <span class="comment">// SAFETY: the block is initialized, so `data_ptr` points to its elements, and `index` is in
 <a href=#108 id=108 data-nosnippet>108</a>        // bounds by assumption.
 <a href=#109 id=109 data-nosnippet>109</a>        </span><span class="kw">unsafe </span>{ <span class="kw-2">&amp;*</span>data_ptr.add(index) }
