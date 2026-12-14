@@ -188,6 +188,7 @@ impl<'a> FpSlice<'a> {
         pub fn restrict(self, start: usize, end: usize) -> (dispatch FpSlice<'a>);
         pub fn to_owned(self) -> (dispatch FpVector);
         pub fn into_cow(self) -> (dispatch FpCow<'a>);
+        pub fn into_iter_nonzero(self) -> (dispatch FpVectorNonZeroIterator<'a>);
     }
 }
 
@@ -212,6 +213,27 @@ impl<'a> FpCow<'a> {
     dispatch_vector! {
         pub fn into_owned(self) -> (dispatch FpVector);
         pub fn to_mut(&mut self) -> (dispatch FpSliceMut<'_>);
+    }
+}
+
+/// The entries, borrowing the limbs for `'a` rather than the slice value, so the iterator can
+/// outlive it.
+impl<'a> IntoIterator for FpSlice<'a> {
+    type IntoIter = FpVectorIterator<'a>;
+    type Item = u32;
+
+    fn into_iter(self) -> Self::IntoIter {
+        match self {
+            Self::_2(x) => FpVectorIterator::_2(x.into_iter()),
+            #[cfg(feature = "odd-primes")]
+            Self::_3(x) => FpVectorIterator::_3(x.into_iter()),
+            #[cfg(feature = "odd-primes")]
+            Self::_5(x) => FpVectorIterator::_5(x.into_iter()),
+            #[cfg(feature = "odd-primes")]
+            Self::_7(x) => FpVectorIterator::_7(x.into_iter()),
+            #[cfg(feature = "odd-primes")]
+            Self::Big(x) => FpVectorIterator::Big(x.into_iter()),
+        }
     }
 }
 
@@ -503,6 +525,21 @@ mod equality_tests {
                 );
             }
         }
+    }
+
+    /// Iterators over a slice borrow the vector, not the slice value, so they can be returned
+    /// from where the slice was made.
+    #[test]
+    fn slice_iterators_outlive_the_slice() {
+        fn nonzero(v: &FpVector) -> impl Iterator<Item = (usize, u32)> + '_ {
+            v.slice(1, 5).into_iter_nonzero()
+        }
+        fn entries(v: &FpVector) -> impl Iterator<Item = u32> + '_ {
+            v.slice(1, 5).into_iter()
+        }
+        let v = FpVector::from_slice(ValidPrime::new(3), &[1, 0, 2, 0, 1, 2]);
+        assert_eq!(nonzero(&v).collect::<Vec<_>>(), [(1, 2), (3, 1)]);
+        assert_eq!(entries(&v).collect::<Vec<_>>(), [0, 2, 0, 1]);
     }
 
     /// Writing to a borrowed range copies just that range, leaves the source alone, and the
