@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_NUM_BLOCKS"],"mod":["block"],"struct":["Grove","Iter","TwoEndedGrove","Values"]};
+window.SIDEBAR_ITEMS = {"mod":["block","zeroable"],"struct":["Grove","Iter","TwoEndedGrove","Values"]};
