@@ -12,17 +12,19 @@
 //! we can't simply define `type FpVector = FqVector<Fp<2>>` like we previously did: we need to use
 //! a transparent wrapper.
 
-use std::{convert::TryInto, io};
+use std::{borrow::Cow, convert::TryInto, io};
 
 use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::iter::{FqVectorIterator, FqVectorNonZeroIterator};
+use super::{
+    FqSlice, FqSliceMut, FqVector, FqVectorBase, Repr, ReprMut,
+    iter::{FqVectorIterator, FqVectorNonZeroIterator},
+};
 use crate::{
     field::{Fp, field_internal::FieldInternal},
     limb::Limb,
     prime::Prime,
-    vector::inner::{FqSlice, FqSliceMut, FqVector},
 };
 
 mod helpers;
@@ -43,20 +45,64 @@ use macros_2::{dispatch_struct, dispatch_vector, impl_try_into, use_primes};
 
 use_primes!();
 
-dispatch_struct! {
-    #[derive(Debug, Hash, Eq, PartialEq, Clone)]
-    pub FpVector from FqVector
+#[derive(Debug, Copy, Clone)]
+pub enum FpVectorBase<R> {
+    _2(FqVectorBase<R, Fp<P2>>),
+    #[cfg(feature = "odd-primes")]
+    _3(FqVectorBase<R, Fp<P3>>),
+    #[cfg(feature = "odd-primes")]
+    _5(FqVectorBase<R, Fp<P5>>),
+    #[cfg(feature = "odd-primes")]
+    _7(FqVectorBase<R, Fp<P7>>),
+    #[cfg(feature = "odd-primes")]
+    Big(FqVectorBase<R, Fp<ValidPrime>>),
 }
 
-dispatch_struct! {
-    #[derive(Debug, Copy, Clone)]
-    pub FpSlice<'a> from FqSlice
+/// Vectors are equal when they are over the same prime and have the same entries, whatever their
+/// storage.
+impl<R1: Repr, R2: Repr> PartialEq<FpVectorBase<R2>> for FpVectorBase<R1> {
+    fn eq(&self, other: &FpVectorBase<R2>) -> bool {
+        match (self, other) {
+            (Self::_2(x), FpVectorBase::_2(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::_3(x), FpVectorBase::_3(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::_5(x), FpVectorBase::_5(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::_7(x), FpVectorBase::_7(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            (Self::Big(x), FpVectorBase::Big(y)) => x == y,
+            #[cfg(feature = "odd-primes")]
+            _ => false,
+        }
+    }
 }
 
-dispatch_struct! {
-    #[derive(Debug)]
-    pub FpSliceMut<'a> from FqSliceMut
+impl<R: Repr> Eq for FpVectorBase<R> {}
+
+/// Consistent with [`PartialEq`]: equal vectors are over the same prime, so share a variant.
+impl<R: Repr> std::hash::Hash for FpVectorBase<R> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::_2(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::_3(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::_5(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::_7(x) => x.hash(state),
+            #[cfg(feature = "odd-primes")]
+            Self::Big(x) => x.hash(state),
+        }
+    }
 }
+
+pub type FpVector = FpVectorBase<Vec<Limb>>;
+pub type FpSlice<'a> = FpVectorBase<&'a [Limb]>;
+pub type FpSliceMut<'a> = FpVectorBase<&'a mut [Limb]>;
+/// A vector that is either owned or borrowed, copied only when written to, as with
+/// [`Cow`](std::borrow::Cow).
+pub type FpCow<'a> = FpVectorBase<Cow<'a, [Limb]>>;
 
 dispatch_struct! {
     pub FpVectorIterator<'a> from FqVectorIterator
@@ -66,37 +112,49 @@ dispatch_struct! {
     pub FpVectorNonZeroIterator<'a> from FqVectorNonZeroIterator
 }
 
-impl FpVector {
+impl<R: Repr> FpVectorBase<R> {
     dispatch_vector! {
         pub fn prime(&self) -> ValidPrime;
         pub fn len(&self) -> usize;
         pub fn is_empty(&self) -> bool;
-        pub fn @scale(&mut self, c: u32);
-        pub fn set_to_zero(&mut self);
+        pub fn slice(&self, start: usize, end: usize) -> (dispatch FpSlice<'_>);
+        pub fn as_slice(&self) -> (dispatch FpSlice<'_>);
+        pub fn iter(&self) -> (dispatch FpVectorIterator<'_>);
+        pub fn iter_nonzero(&self) -> (dispatch FpVectorNonZeroIterator<'_>);
+        pub fn is_zero(&self) -> bool;
         pub fn @entry(&self, index: usize) -> u32;
+
+        pub(crate) fn limbs(&self) -> (&[Limb]);
+    }
+}
+
+impl<R: ReprMut> FpVectorBase<R> {
+    dispatch_vector! {
+        pub fn slice_mut(&mut self, start: usize, end: usize) -> (dispatch FpSliceMut<'_>);
+        pub fn as_slice_mut(&mut self) -> (dispatch FpSliceMut<'_>);
+        pub fn set_to_zero(&mut self);
+        pub fn @scale(&mut self, c: u32);
         pub fn @set_entry(&mut self, index: usize, value: u32);
+        pub fn @add_basis_element(&mut self, index: usize, value: u32);
+
+        pub(crate) fn limbs_mut(&mut self) -> (&mut [Limb]);
+    }
+}
+
+impl FpVector {
+    dispatch_vector! {
         pub fn assign(&mut self, other: &Self);
         pub fn assign_partial(&mut self, other: &Self);
         pub fn @add(&mut self, other: &Self, c: u32);
         pub fn @add_offset(&mut self, other: &Self, c: u32, offset: usize);
-        pub fn slice(&self, start: usize, end: usize) -> (dispatch FpSlice<'_>);
-        pub fn as_slice(&self) -> (dispatch FpSlice<'_>);
-        pub fn slice_mut(&mut self, start: usize, end: usize) -> (dispatch FpSliceMut<'_>);
-        pub fn as_slice_mut(&mut self) -> (dispatch FpSliceMut<'_>);
-        pub fn is_zero(&self) -> bool;
-        pub fn iter(&self) -> (dispatch FpVectorIterator<'_>);
-        pub fn iter_nonzero(&self) -> (dispatch FpVectorNonZeroIterator<'_>);
         pub fn extend_len(&mut self, dim: usize);
         pub fn set_scratch_vector_size(&mut self, dim: usize);
-        pub fn @add_basis_element(&mut self, index: usize, value: u32);
         pub fn @copy_from_slice(&mut self, slice: &[u32]);
         pub fn @add_truncate(&mut self, other: &Self, c: u32) -> (Option<()>);
         pub fn sign_rule(&self, other: &Self) -> bool;
         pub fn @add_carry(&mut self, other: &Self, c: u32, rest: &mut [Self]) -> bool;
         pub fn @first_nonzero(&self) -> (Option<(usize, u32)>);
         pub fn density(&self) -> f32;
-
-        pub(crate) fn limbs(&self) -> (&[Limb]);
 
         pub fn new<P: Prime>(p: P, len: usize) -> (from FqVector);
         pub fn new_with_capacity<P: Prime>(p: P, len: usize, capacity: usize) -> (from FqVector);
@@ -125,43 +183,75 @@ impl FpVector {
 
 impl<'a> FpSlice<'a> {
     dispatch_vector! {
-        pub(crate) fn new<P: Prime>(p: P, limbs: &'a [Limb], start: usize, end: usize) -> (from FqSlice);
-        pub fn prime(&self) -> ValidPrime;
-        pub fn len(&self) -> usize;
-        pub fn is_empty(&self) -> bool;
-        pub fn @entry(&self, index: usize) -> u32;
-        pub fn iter(self) -> (dispatch FpVectorIterator<'a>);
-        pub fn iter_nonzero(self) -> (dispatch FpVectorNonZeroIterator<'a>);
+        pub(crate) fn _new<P: Prime>(p: P, limbs: &'a [Limb], start: usize, end: usize) -> (from FqSlice);
         pub fn @first_nonzero(&self) -> (Option<(usize, u32)>);
-        pub fn is_zero(&self) -> bool;
         pub fn restrict(self, start: usize, end: usize) -> (dispatch FpSlice<'a>);
         pub fn to_owned(self) -> (dispatch FpVector);
+        pub fn into_cow(self) -> (dispatch FpCow<'a>);
+    }
+}
 
-        pub(crate) fn limbs(&self) -> (&[Limb]);
+impl FpVector {
+    /// This vector as a copy-on-write vector that owns its limbs, without copying.
+    pub fn into_cow<'a>(self) -> FpCow<'a> {
+        match self {
+            Self::_2(x) => FpCow::_2(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::_3(x) => FpCow::_3(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::_5(x) => FpCow::_5(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::_7(x) => FpCow::_7(x.into_cow()),
+            #[cfg(feature = "odd-primes")]
+            Self::Big(x) => FpCow::Big(x.into_cow()),
+        }
+    }
+}
+
+impl<'a> FpCow<'a> {
+    dispatch_vector! {
+        pub fn into_owned(self) -> (dispatch FpVector);
+        pub fn to_mut(&mut self) -> (dispatch FpSliceMut<'_>);
+    }
+}
+
+impl From<FpVector> for FpCow<'_> {
+    fn from(v: FpVector) -> Self {
+        v.into_cow()
+    }
+}
+
+impl<'a> From<FpSlice<'a>> for FpCow<'a> {
+    fn from(v: FpSlice<'a>) -> Self {
+        v.into_cow()
+    }
+}
+
+/// Written as the [`FpVector`] with the same entries.
+impl Serialize for FpCow<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().to_owned().serialize(serializer)
+    }
+}
+
+/// Read as an owned [`FpVector`].
+impl<'de> Deserialize<'de> for FpCow<'_> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        FpVector::deserialize(deserializer).map(FpVector::into_cow)
     }
 }
 
 impl<'a> FpSliceMut<'a> {
     dispatch_vector! {
-        pub(crate) fn new<P: Prime>(p: P, limbs: &'a mut [Limb], start: usize, end: usize) -> (from FqSliceMut);
-        pub fn prime(&self) -> ValidPrime;
-        pub fn @scale(&mut self, c: u32);
-        pub fn set_to_zero(&mut self);
+        pub(crate) fn _new<P: Prime>(p: P, limbs: &'a mut [Limb], start: usize, end: usize) -> (from FqSliceMut);
         pub fn @add(&mut self, other: FpSlice, c: u32);
         pub fn @add_offset(&mut self, other: FpSlice, c: u32, offset: usize);
         pub fn assign(&mut self, other: FpSlice);
         pub fn shl_assign(&mut self, shift: usize);
-        pub fn @set_entry(&mut self, index: usize, value: u32);
-        pub fn as_slice(&self) -> (dispatch FpSlice<'_>);
-        pub fn slice_mut(&mut self, start: usize, end: usize) -> (dispatch FpSliceMut<'_>);
-        pub fn @add_basis_element(&mut self, index: usize, value: u32);
         pub fn copy(&mut self) -> (dispatch FpSliceMut<'_>);
         pub fn @add_masked(&mut self, other: FpSlice, c: u32, mask: &[usize]);
         pub fn @add_unmasked(&mut self, other: FpSlice, c: u32, mask: &[usize]);
         pub fn @add_tensor(&mut self, offset: usize, coeff: u32, @left: FpSlice, right: FpSlice);
-
-        pub(crate) fn limbs(&self) -> (&[Limb]);
-        pub(crate) fn limbs_mut(&mut self) -> (&mut [Limb]);
     }
 }
 
@@ -171,13 +261,7 @@ impl FpVectorIterator<'_> {
     }
 }
 
-impl std::fmt::Display for FpVector {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        self.as_slice().fmt(f)
-    }
-}
-
-impl std::fmt::Display for FpSlice<'_> {
+impl<R: Repr> std::fmt::Display for FpVectorBase<R> {
     /// # Example
     /// ```
     /// # use fp::vector::FpVector;
@@ -199,8 +283,8 @@ impl std::fmt::Display for FpSlice<'_> {
     }
 }
 
-impl From<&FpVector> for Vec<u32> {
-    fn from(v: &FpVector) -> Self {
+impl<R: Repr> From<&FpVectorBase<R>> for Vec<u32> {
+    fn from(v: &FpVectorBase<R>) -> Self {
         v.iter().collect()
     }
 }
@@ -275,33 +359,15 @@ impl<'de> Deserialize<'de> for FpVector {
     }
 }
 
-impl<'a, 'b> From<&'a mut FpSliceMut<'b>> for FpSliceMut<'a> {
-    fn from(slice: &'a mut FpSliceMut<'b>) -> Self {
-        slice.copy()
+impl<'a, R: Repr> From<&'a FpVectorBase<R>> for FpSlice<'a> {
+    fn from(value: &'a FpVectorBase<R>) -> Self {
+        value.as_slice()
     }
 }
 
-impl<'a, 'b> From<&'a FpSlice<'b>> for FpSlice<'a> {
-    fn from(slice: &'a FpSlice<'b>) -> Self {
-        *slice
-    }
-}
-
-impl<'a, 'b> From<&'a FpSliceMut<'b>> for FpSlice<'a> {
-    fn from(slice: &'a FpSliceMut<'b>) -> Self {
-        slice.as_slice()
-    }
-}
-
-impl<'a> From<&'a FpVector> for FpSlice<'a> {
-    fn from(v: &'a FpVector) -> Self {
-        v.as_slice()
-    }
-}
-
-impl<'a> From<&'a mut FpVector> for FpSliceMut<'a> {
-    fn from(v: &'a mut FpVector) -> Self {
-        v.as_slice_mut()
+impl<'a, R: ReprMut> From<&'a mut FpVectorBase<R>> for FpSliceMut<'a> {
+    fn from(value: &'a mut FpVectorBase<R>) -> Self {
+        value.as_slice_mut()
     }
 }
 
@@ -393,5 +459,77 @@ mod tests {
             }
         }
         assert!(diffs.is_empty(), "{}", diffs_str);
+    }
+}
+
+#[cfg(test)]
+mod equality_tests {
+    use std::hash::{BuildHasher, RandomState};
+
+    use super::*;
+
+    /// A vector equals the same entries sitting at any offset inside a larger buffer, in both
+    /// directions and with the same hash, and differs once an entry differs.
+    #[test]
+    fn equal_across_storage_and_offset() {
+        let primes: &[u32] = if cfg!(feature = "odd-primes") {
+            &[2, 3, 5, 7, 11]
+        } else {
+            &[2]
+        };
+        let hasher = RandomState::new();
+        for &p in primes {
+            let p = ValidPrime::new(p);
+            let len = 150;
+            let entries: Vec<u32> = (0..len as u32).map(|i| (i * 7 + 3) % p.as_u32()).collect();
+            let v = FpVector::from_slice(p, &entries);
+            for offset in [0, 1, 5, 63, 64, 70] {
+                let mut big = FpVector::new(p, offset + len + 9);
+                for (i, &e) in entries.iter().enumerate() {
+                    big.set_entry(offset + i, e);
+                }
+                let s = big.slice(offset, offset + len);
+                assert!(s == v && v == s, "p = {p}, offset {offset}");
+                assert_eq!(
+                    hasher.hash_one(s),
+                    hasher.hash_one(&v),
+                    "p = {p}, offset {offset}"
+                );
+
+                big.set_entry(offset + 17, (entries[17] + 1) % p.as_u32());
+                assert!(
+                    big.slice(offset, offset + len) != v,
+                    "p = {p}, offset {offset}"
+                );
+            }
+        }
+    }
+
+    /// Writing to a borrowed range copies just that range, leaves the source alone, and the
+    /// result converts back to the right owned vector.
+    #[test]
+    fn cow_copies_only_on_write() {
+        let p = ValidPrime::new(2);
+        let entries: Vec<u32> = (0..300).map(|i| u32::from(i % 3 == 0)).collect();
+        let source = FpVector::from_slice(p, &entries);
+        let (start, end) = (70, 230);
+
+        let mut cow = source.slice(start, end).into_cow();
+        assert!(cow == source.slice(start, end));
+        assert_eq!(
+            cow.clone().into_owned(),
+            source.slice(start, end).to_owned()
+        );
+
+        cow.to_mut().set_entry(5, 1 - entries[start + 5]);
+        assert_eq!(cow.len(), end - start);
+        assert_eq!(cow.entry(5), 1 - entries[start + 5]);
+        assert_eq!(source.entry(start + 5), entries[start + 5]);
+        for i in (0..end - start).filter(|&i| i != 5) {
+            assert_eq!(cow.entry(i), entries[start + i]);
+        }
+
+        let owned = FpVector::from_slice(p, &entries).into_cow();
+        assert_eq!(owned.into_owned(), source);
     }
 }

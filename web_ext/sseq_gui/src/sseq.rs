@@ -337,7 +337,7 @@ impl<P: SseqProfile<2>> SseqWrapper<P> {
     pub fn add_differential_propagate(
         &mut self,
         r: i32,
-        source: &BidegreeElement,
+        source: &BidegreeElement<'_>,
         product_index: usize,
     ) {
         if self.products.is_empty() {

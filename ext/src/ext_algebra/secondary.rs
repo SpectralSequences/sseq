@@ -94,7 +94,7 @@ where
 /// class. See [`SecondaryExtModule::secondary_multiply_into`].
 pub struct SecondaryProduct {
     /// The multiplicand: an $E_3$-surviving generator of the unit at the queried bidegree `b`.
-    pub source: BidegreeElement,
+    pub source: BidegreeElement<'static>,
     /// The $\Ext$ part of the product, in bidegree `b + x.degree()`.
     pub ext_part: FpVector,
     /// The $\lambda$ part of the product, in bidegree `b + x.degree() + LAMBDA_BIDEGREE`, already
@@ -174,7 +174,8 @@ where
     /// The module with $d_2$ attached; its cohomology is the $E_3$ page.
     e3: ExtModule<CC>,
     /// Secondary lift of the multiplication map, cached per multiplier class `(degree, coords)`.
-    secondary_products: DashMap<BidegreeElement, Arc<SecondaryResolutionHomomorphism<CC, CC>>>,
+    secondary_products:
+        DashMap<BidegreeElement<'static>, Arc<SecondaryResolutionHomomorphism<CC, CC>>>,
 }
 
 impl<CC: FreeChainComplex + 'static> SecondaryExtModule<CC>
@@ -265,7 +266,7 @@ where
     ///
     /// Returns `None` if the target bidegree has not been computed (so $d_2$ is unknown). A
     /// computed-but-zero differential is `Some` of a zero class.
-    pub fn d2(&self, x: &BidegreeElement) -> Option<BidegreeElement> {
+    pub fn d2(&self, x: &BidegreeElement<'_>) -> Option<BidegreeElement<'static>> {
         let b = x.degree();
         let target = b + Bidegree::n_s(-1, 2);
         let res = self.lift.underlying();
@@ -290,7 +291,7 @@ where
     }
 
     /// Whether `x` is a $d_2$-cycle (a permanent class through $E_3$).
-    pub fn survives(&self, x: &BidegreeElement) -> Option<bool> {
+    pub fn survives(&self, x: &BidegreeElement<'_>) -> Option<bool> {
         self.d2(x).map(|d| d.vec().is_zero())
     }
 
@@ -313,9 +314,10 @@ where
     /// (`lift.underlying().extend_all()` then `lift.compute_partial(s)`).
     pub fn secondary_product_lift(
         &self,
-        x: &BidegreeElement,
+        x: &BidegreeElement<'_>,
     ) -> Arc<SecondaryResolutionHomomorphism<CC, CC>> {
-        if let Some(map) = self.secondary_products.get(x) {
+        let x = x.view().into_owned();
+        if let Some(map) = self.secondary_products.get(&x) {
             return Arc::clone(&map);
         }
 
@@ -333,12 +335,7 @@ where
             underlying,
         ));
 
-        Arc::clone(
-            self.secondary_products
-                .entry(x.clone())
-                .or_insert(lift)
-                .value(),
-        )
+        Arc::clone(self.secondary_products.entry(x).or_insert(lift).value())
     }
 
     /// The secondary product of `x` with every $E_3$-surviving class of the unit at bidegree `b`,
@@ -349,7 +346,7 @@ where
     /// and computed both resolutions far enough.
     pub fn secondary_multiply_into(
         &self,
-        x: &BidegreeElement,
+        x: &BidegreeElement<'_>,
         b: Bidegree,
     ) -> Vec<SecondaryProduct> {
         let p = self.prime();

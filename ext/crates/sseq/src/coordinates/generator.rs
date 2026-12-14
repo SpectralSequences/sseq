@@ -52,7 +52,7 @@ impl<const N: usize> MultiDegreeGenerator<N> {
         self.idx
     }
 
-    pub fn into_element(self, p: ValidPrime, ambient: usize) -> MultiDegreeElement<N> {
+    pub fn into_element(self, p: ValidPrime, ambient: usize) -> MultiDegreeElement<'static, N> {
         let mut vec = FpVector::new(p, ambient);
         vec.set_entry(self.idx, 1);
         MultiDegreeElement::new(self.degree, vec)
@@ -98,10 +98,10 @@ impl<const N: usize> From<(MultiDegree<N>, usize)> for MultiDegreeGenerator<N> {
     }
 }
 
-impl<const N: usize> TryFrom<MultiDegreeElement<N>> for MultiDegreeGenerator<N> {
+impl<const N: usize> TryFrom<MultiDegreeElement<'_, N>> for MultiDegreeGenerator<N> {
     type Error = ();
 
-    fn try_from(value: MultiDegreeElement<N>) -> Result<Self, Self::Error> {
+    fn try_from(value: MultiDegreeElement<'_, N>) -> Result<Self, Self::Error> {
         if value.vec().iter().sum::<u32>() == 1 {
             let (idx, _) = value.vec().iter_nonzero().next().unwrap();
             Ok((value.degree(), idx).into())
