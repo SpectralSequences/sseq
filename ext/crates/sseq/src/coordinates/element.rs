@@ -156,4 +156,22 @@ mod tests {
             FpVector::from_slice(p, &[0, 0, 1, 0])
         );
     }
+
+    /// The single-grading aliases: degrees convert from `i32` and order by degree, generators by
+    /// degree then index, and an element can borrow its coordinates.
+    #[test]
+    fn single_grading_aliases() {
+        use crate::coordinates::{Degree, DegreeElement, DegreeGenerator};
+
+        let p = ValidPrime::new(3);
+        assert_eq!(i32::from(Degree::from(7)), 7);
+        assert!(Degree::from(2) < Degree::from(5));
+        assert!(DegreeGenerator::new(2, 9) < DegreeGenerator::new(3, 0));
+        assert!(DegreeGenerator::new(3, 0) < DegreeGenerator::new(3, 1));
+
+        let v = FpVector::from_slice(p, &[0, 2, 1]);
+        let x = DegreeElement::new(Degree::from(4), v.slice(1, 3));
+        assert_eq!(x.t(), 4);
+        assert_eq!(x.into_owned().into_vec(), FpVector::from_slice(p, &[2, 1]));
+    }
 }
