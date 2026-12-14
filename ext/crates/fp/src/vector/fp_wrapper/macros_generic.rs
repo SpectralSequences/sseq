@@ -92,7 +92,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&mut self $(, $arg:ident: $ty:ty )* ) -> (dispatch $ret:path)) => {
         #[must_use]
-        #[inline]
+        #[inline(always)]
         $vis fn $method(&mut self, $($arg: $ty),* ) -> $ret {
             match self {
                 Self::_2(x) => <$ret>::_2(x.$helper_method($($arg),*)),
@@ -105,7 +105,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&self $(, $arg:ident: $ty:ty )* ) -> (dispatch $ret:path)) => {
         #[must_use]
-        #[inline]
+        #[inline(always)]
         $vis fn $method(&self, $($arg: $ty),* ) -> $ret {
             match self {
                 Self::_2(x) => <$ret>::_2(x.$helper_method($($arg),*)),
@@ -118,7 +118,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(self $(, $arg:ident: $ty:ty )* ) -> (dispatch $ret:path)) => {
         #[must_use]
-        #[inline]
+        #[inline(always)]
         $vis fn $method(self, $($arg: $ty),* ) -> $ret {
             match self {
                 Self::_2(x) => <$ret>::_2(x.$helper_method($($arg),*)),
