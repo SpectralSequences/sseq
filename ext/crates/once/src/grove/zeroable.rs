@@ -99,12 +99,14 @@ impl<E: Zeroable> ZeroableGrove<E> {
     ///
     /// # Safety
     ///
-    /// This thread must have observed the block holding `index` as allocated, for instance by
-    /// touching `index` or by reading a value that was written there.
+    /// This thread must have acquired the allocation of the block holding `index`: by calling
+    /// [`Self::entry`] on an index in that block, or [`Self::get_entry`] and getting `Some`, or by
+    /// an `Acquire` read of a value whose writer had itself acquired the block. Seeing a non-null
+    /// pointer through a `Relaxed` load is not enough.
     pub unsafe fn get_entry_unchecked(&self, index: usize) -> &E {
         let (block_num, block_offset) = self.locate(index);
-        // We know that we already observed the block to be initialized, so we can get away with a
-        // relaxed load.
+        // The caller has already acquired the block's allocation, and the pointer never changes once
+        // set.
         let data_ptr = self.blocks[block_num].data().load(Ordering::Relaxed);
         // SAFETY: the block is initialized by assumption, and `locate` only returns valid indices.
         unsafe { &*data_ptr.add(block_offset) }

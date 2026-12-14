@@ -49,11 +49,16 @@ impl<E: Zeroable> Block<E> {
 
     /// Initialize the block with a given size.
     ///
+    /// On return, the block's initialization happens-before everything the calling thread does next,
+    /// whichever thread initialized it.
+    ///
     /// # Safety
     ///
     /// For any given block, this method must always be called with the same size.
     pub(super) unsafe fn init(&self, size: NonZero<usize>) {
-        if self.data.load(Ordering::Relaxed).is_null() {
+        // If another thread initialized the block, this load is our only synchronization with its
+        // writes to the buffer.
+        if self.data.load(Ordering::Acquire).is_null() {
             // We need to initialize the block
 
             let mut data_buffer = ManuallyDrop::new(zeroed_vec::<E>(size.get()));
@@ -68,16 +73,16 @@ impl<E: Zeroable> Block<E> {
             // those threads will attempt to store the same value.
             self.len.store(size.get(), Ordering::Relaxed);
 
-            // `Release` means that any thread that sees the data pointer will also see the size. We
-            // can use `Relaxed` for the failure case because we don't need to synchronize with any
-            // other atomic operation.
+            // `Release` means that any thread that acquires the data pointer also sees the size and
+            // the buffer. On failure another thread won the race, and `Acquire` synchronizes with
+            // its successful `Release` exchange.
             if self
                 .data
                 .compare_exchange(
                     std::ptr::null_mut(),
                     data_ptr,
                     Ordering::Release,
-                    Ordering::Relaxed,
+                    Ordering::Acquire,
                 )
                 .is_err()
             {
@@ -88,22 +93,17 @@ impl<E: Zeroable> Block<E> {
         }
     }
 
-    // **NOTE**: The following methods load the data pointer with `Acquire` ordering. If we
-    // strengthen the safety contract to require that the initialized state was *observed* by the
-    // caller, we could use `Relaxed` ordering here. In practice, this struct is only used by
-    // `Grove`, which does always call `init` first, so this is entirely reasonable. However, it
-    // seems to hit this bug in loom: https://github.com/tokio-rs/loom/issues/260
-    //
-    // The performance hit seems to be negligible, and the correctness checks that loom offer are
-    // more important, so we stick with `Acquire` for now.
-
     /// Return the element at the given index.
     ///
     /// # Safety
     ///
-    /// The block must be initialized, and `index` within it.
+    /// This thread must have acquired the block's initialization, by calling [`Self::init`] or by
+    /// seeing [`Self::is_init`] return `true`, and `index` must be in bounds. Seeing a non-null
+    /// pointer through a `Relaxed` load is not enough.
     pub(super) unsafe fn entry(&self, index: usize) -> &E {
-        let data_ptr = self.data.load(Ordering::Acquire);
+        // The caller has already acquire-loaded the non-null pointer, and the pointer never changes
+        // once set.
+        let data_ptr = self.data.load(Ordering::Relaxed);
         // SAFETY: the block is initialized, so `data_ptr` points to its elements, and `index` is in
         // bounds by assumption.
         unsafe { &*data_ptr.add(index) }
