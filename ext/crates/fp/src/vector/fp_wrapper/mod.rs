@@ -194,6 +194,7 @@ impl<'a> FpSlice<'a> {
 
 impl FpVector {
     /// This vector as a copy-on-write vector that owns its limbs, without copying.
+    #[inline]
     pub fn into_cow<'a>(self) -> FpCow<'a> {
         match self {
             Self::_2(x) => FpCow::_2(x.into_cow()),
@@ -222,6 +223,7 @@ impl<'a> IntoIterator for FpSlice<'a> {
     type IntoIter = FpVectorIterator<'a>;
     type Item = u32;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         match self {
             Self::_2(x) => FpVectorIterator::_2(x.into_iter()),
@@ -238,12 +240,14 @@ impl<'a> IntoIterator for FpSlice<'a> {
 }
 
 impl From<FpVector> for FpCow<'_> {
+    #[inline]
     fn from(v: FpVector) -> Self {
         v.into_cow()
     }
 }
 
 impl<'a> From<FpSlice<'a>> for FpCow<'a> {
+    #[inline]
     fn from(v: FpSlice<'a>) -> Self {
         v.into_cow()
     }
@@ -337,6 +341,7 @@ impl<'a> IntoIterator for &'a FpVector {
     type IntoIter = FpVectorIterator<'a>;
     type Item = u32;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -382,12 +387,14 @@ impl<'de> Deserialize<'de> for FpVector {
 }
 
 impl<'a, R: Repr> From<&'a FpVectorBase<R>> for FpSlice<'a> {
+    #[inline]
     fn from(value: &'a FpVectorBase<R>) -> Self {
         value.as_slice()
     }
 }
 
 impl<'a, R: ReprMut> From<&'a mut FpVectorBase<R>> for FpSliceMut<'a> {
+    #[inline]
     fn from(value: &'a mut FpVectorBase<R>) -> Self {
         value.as_slice_mut()
     }

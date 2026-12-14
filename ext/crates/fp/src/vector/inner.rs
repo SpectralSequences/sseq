@@ -507,11 +507,13 @@ impl<'a, F: Field> FqSlice<'a, F> {
 
     /// The nonzero entries with their indices, borrowing the limbs for `'a` rather than this
     /// slice value, so the iterator can outlive it.
+    #[inline]
     pub fn into_iter_nonzero(self) -> FqVectorNonZeroIterator<'a, F> {
         FqVectorNonZeroIterator::new(self)
     }
 
     /// Borrows these entries as a copy-on-write vector, without copying.
+    #[inline]
     pub fn into_cow(self) -> FqCow<'a, F> {
         FqCow::_new(self.fq, Cow::Borrowed(self.limbs), self.start, self.end)
     }
@@ -523,6 +525,7 @@ impl<'a, F: Field> IntoIterator for FqSlice<'a, F> {
     type IntoIter = FqVectorIterator<'a, F>;
     type Item = FieldElement<F>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         FqVectorIterator::new(self)
     }
