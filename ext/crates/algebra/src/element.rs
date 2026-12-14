@@ -72,16 +72,19 @@ macro_rules! element {
         impl<'a> $name<'a> {
             /// The element of `degree` with coordinates `vec`: an [`FpVector`] it owns, or an
             /// [`FpSlice`] it borrows.
+            #[inline]
             pub fn new(degree: i32, vec: impl Into<FpCow<'a>>) -> Self {
                 Self(DegreeElement::new(Degree::from(degree), vec))
             }
 
             /// The degree.
+            #[inline]
             pub fn degree(&self) -> i32 {
                 self.0.degree().into()
             }
 
             /// The coordinates.
+            #[inline]
             pub fn vec(&self) -> FpSlice<'_> {
                 self.0.vec()
             }
@@ -97,16 +100,19 @@ macro_rules! element {
             }
 
             /// This element, borrowing its coordinates.
+            #[inline]
             pub fn view(&self) -> $name<'_> {
                 $name(self.0.view())
             }
 
             /// This element with owned coordinates, copied if borrowed.
+            #[inline]
             pub fn into_owned(self) -> $name<'static> {
                 $name(self.0.into_owned())
             }
 
             /// The basis elements with nonzero coefficient, with their coefficients.
+            #[inline]
             pub fn terms(&self) -> impl Iterator<Item = ($basis, u32)> + '_ {
                 let degree = self.degree();
                 self.vec()
@@ -130,12 +136,14 @@ macro_rules! element {
         }
 
         impl<'a> From<DegreeElement<'a>> for $name<'a> {
+            #[inline]
             fn from(x: DegreeElement<'a>) -> Self {
                 Self(x)
             }
         }
 
         impl<'a> From<$name<'a>> for DegreeElement<'a> {
+            #[inline]
             fn from(x: $name<'a>) -> Self {
                 x.0
             }
