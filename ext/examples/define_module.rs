@@ -5,7 +5,7 @@ use std::{
 
 use algebra::{
     AdemAlgebra, Algebra, GeneratedAlgebra,
-    element::{AlgebraElementRef, ModuleBasisElement},
+    element::{AlgebraElement, ModuleBasisElement},
     module::FDModule,
     steenrod_evaluator::SteenrodEvaluator,
 };
@@ -262,17 +262,17 @@ pub fn interactive_module_define_fpmodule(
             ev.adem_to_milnor(
                 &mut milnor_op,
                 1,
-                AlgebraElementRef::new(*op_deg, adem_op.as_slice()),
+                AlgebraElement::new(*op_deg, adem_op.as_slice()),
             );
 
             adem_relation += &replace(
                 &ev.adem
-                    .element_to_string(AlgebraElementRef::new(*op_deg, adem_op.as_slice())),
+                    .element_to_string(AlgebraElement::new(*op_deg, adem_op.as_slice())),
                 g,
             );
             milnor_relation += &replace(
                 &ev.milnor
-                    .element_to_string(AlgebraElementRef::new(*op_deg, milnor_op.as_slice())),
+                    .element_to_string(AlgebraElement::new(*op_deg, milnor_op.as_slice())),
                 g,
             );
         }

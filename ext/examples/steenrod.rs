@@ -4,7 +4,7 @@ use std::{
 };
 
 use algebra::{
-    element::ModuleElementRef,
+    element::ModuleElement,
     module::{
         Module,
         homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
@@ -165,12 +165,12 @@ fn main() -> anyhow::Result<()> {
                         m.apply(
                             result.as_slice_mut(),
                             1,
-                            ModuleElementRef::new(t, dx.as_slice()),
+                            ModuleElement::new(t, dx.as_slice()),
                         );
                     }
                     assert!(d_target.apply_quasi_inverse(
                         output_matrix.row_mut(j),
-                        ModuleElementRef::new(t, result.as_slice()),
+                        ModuleElement::new(t, result.as_slice()),
                     ));
 
                     result.set_to_zero();
@@ -394,7 +394,7 @@ mod tensor_product_chain_complex {
 
     use algebra::{
         Algebra, Bialgebra,
-        element::{ModuleBasisElement, ModuleElementRef},
+        element::{ModuleBasisElement, ModuleElement},
         module::{Module, TensorModule, ZeroModule, homomorphism::ModuleHomomorphism},
     };
     use ext::chain_complex::ChainComplex;
@@ -712,7 +712,7 @@ mod tensor_product_chain_complex {
                 .extend(degree, |i| self.calculate_quasi_inverse(i));
         }
 
-        fn apply_quasi_inverse(&self, mut result: FpSliceMut, input: ModuleElementRef<'_>) -> bool {
+        fn apply_quasi_inverse(&self, mut result: FpSliceMut, input: ModuleElement<'_>) -> bool {
             let qis = &self.quasi_inverses[input.degree()];
             let input = input.vec();
             assert_eq!(input.len(), qis.len());

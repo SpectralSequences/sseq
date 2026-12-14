@@ -13,7 +13,7 @@ use crate::{
     algebra::{
         Algebra, Bialgebra, CoproductTerm, GeneratedAlgebra, UnstableAlgebra, combinatorics,
     },
-    element::{AlgebraBasisElement, AlgebraElementRef},
+    element::{AlgebraBasisElement, AlgebraElement},
 };
 
 mod algebra_impl;

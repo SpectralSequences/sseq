@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap as HashMap;
 use super::{MilnorAlgebraInner, MilnorBasisElement, MilnorShape, PPart, PPartAllocation};
 use crate::{
     algebra::{Algebra, UnstableAlgebra, combinatorics},
-    element::{AlgebraBasisElement, AlgebraElementRef},
+    element::{AlgebraBasisElement, AlgebraElement},
 };
 
 impl<F: MilnorShape> Algebra for MilnorAlgebraInner<F> {
@@ -172,7 +172,7 @@ impl<F: MilnorShape> Algebra for MilnorAlgebraInner<F> {
         mut result: FpSliceMut,
         coeff: u32,
         r: AlgebraBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
     ) {
         let p = self.prime();
         let r = self.basis_element_from_index(r);
@@ -195,8 +195,8 @@ impl<F: MilnorShape> Algebra for MilnorAlgebraInner<F> {
         &self,
         mut res: FpSliceMut,
         coef: u32,
-        r: AlgebraElementRef<'_>,
-        s: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
+        s: AlgebraElement<'_>,
     ) {
         PPartAllocation::with_local(|mut allocation| {
             for (r_i, c) in r.terms() {
@@ -204,7 +204,7 @@ impl<F: MilnorShape> Algebra for MilnorAlgebraInner<F> {
                     res.copy(),
                     coef * c,
                     self.basis_element_from_index(r_i),
-                    s,
+                    s.view(),
                     allocation,
                 );
             }

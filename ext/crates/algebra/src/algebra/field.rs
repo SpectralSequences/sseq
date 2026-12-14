@@ -4,7 +4,7 @@ use fp::{prime::ValidPrime, vector::FpSliceMut};
 
 use crate::{
     algebra::{Algebra, Bialgebra, CoproductTerm},
-    element::{AlgebraBasisElement, AlgebraElementRef},
+    element::{AlgebraBasisElement, AlgebraElement},
 };
 
 /// $\mathbb{F}_p$, viewed as an [`Algebra`] over itself.
@@ -59,7 +59,7 @@ impl Algebra for Field {
         "1".to_string()
     }
 
-    fn element_to_string(&self, element: AlgebraElementRef<'_>) -> String {
+    fn element_to_string(&self, element: AlgebraElement<'_>) -> String {
         assert!(element.degree() == 0);
         format!("{}", element.vec().entry(0))
     }

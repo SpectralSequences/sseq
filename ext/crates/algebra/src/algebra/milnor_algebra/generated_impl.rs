@@ -285,7 +285,7 @@ mod tests {
     use super::*;
     use crate::{
         algebra::milnor_algebra::{MilnorAlgebra, MilnorProfile},
-        element::AlgebraElementRef,
+        element::AlgebraElement,
     };
 
     #[rstest]
@@ -324,14 +324,14 @@ mod tests {
                     out_vec.entry(j) == 1,
                     "{} != {}",
                     algebra.basis_element_to_string(AlgebraBasisElement::new(i, j)),
-                    algebra.element_to_string(AlgebraElementRef::new(i, out_vec.as_slice()))
+                    algebra.element_to_string(AlgebraElement::new(i, out_vec.as_slice()))
                 );
                 out_vec.set_entry(j, 0);
                 assert!(
                     out_vec.is_zero(),
                     "\n{} != {}",
                     algebra.basis_element_to_string(AlgebraBasisElement::new(i, j)),
-                    algebra.element_to_string(AlgebraElementRef::new(i, out_vec.as_slice()))
+                    algebra.element_to_string(AlgebraElement::new(i, out_vec.as_slice()))
                 );
             }
         }
@@ -396,7 +396,7 @@ mod tests {
                     relation_string.pop();
                     relation_string.pop();
                     let value_string =
-                        algebra.element_to_string(AlgebraElementRef::new(i, output_vec.as_slice()));
+                        algebra.element_to_string(AlgebraElement::new(i, output_vec.as_slice()));
                     panic!(
                         "{}",
                         ModuleFailedRelationError {

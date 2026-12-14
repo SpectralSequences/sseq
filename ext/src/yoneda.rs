@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use algebra::{
     AdemAlgebra, Algebra, GeneratedAlgebra, MilnorAlgebra, SteenrodAlgebra,
-    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{
         FDModule, FreeModule, Module, QuotientModule as QM,
         homomorphism::{
@@ -527,7 +527,7 @@ where
             });
 
             target.quotient_vectors(t, |row| {
-                d.apply(row, 1, ModuleElementRef::new(t, source_iter2.next()?));
+                d.apply(row, 1, ModuleElement::new(t, source_iter2.next()?));
                 Some(())
             });
 

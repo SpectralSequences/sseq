@@ -9,7 +9,7 @@ use once::OnceBiVec;
 
 use crate::{
     algebra::{Algebra, Bialgebra},
-    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{Module, ZeroModule, block_structure::BlockStructure},
 };
 
@@ -62,7 +62,7 @@ where
         mut result: FpSliceMut,
         coeff: u32,
         op: AlgebraBasisElement,
-        input: ModuleElementRef<'_>,
+        input: ModuleElement<'_>,
     ) {
         let algebra = self.algebra();
         let p = self.prime();
@@ -205,7 +205,7 @@ where
             result,
             coeff,
             op,
-            ModuleElementRef::new(x.degree(), working_element.as_slice()),
+            ModuleElement::new(x.degree(), working_element.as_slice()),
         );
     }
 
@@ -214,7 +214,7 @@ where
         mut result: FpSliceMut,
         coeff: u32,
         op: AlgebraBasisElement,
-        input: ModuleElementRef<'_>,
+        input: ModuleElement<'_>,
     ) {
         if op.degree() == 0 {
             result.add(input.vec(), coeff);
@@ -243,7 +243,7 @@ where
                         new_element.as_slice_mut(),
                         coeff,
                         op,
-                        ModuleElementRef::new(working_degree, working_element.as_slice()),
+                        ModuleElement::new(working_degree, working_element.as_slice()),
                     );
                     working_element = new_element;
                     working_degree += op.degree();
@@ -254,7 +254,7 @@ where
                     result.copy(),
                     coeff,
                     op,
-                    ModuleElementRef::new(working_degree, working_element.as_slice()),
+                    ModuleElement::new(working_degree, working_element.as_slice()),
                 );
             }
         }

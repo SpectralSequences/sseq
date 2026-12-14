@@ -15,7 +15,7 @@ use std::{hint::black_box, path::PathBuf, sync::Arc};
 
 use algebra::{
     Algebra, AlgebraSpec, AlgebraType, SteenrodAlgebra,
-    element::{AlgebraBasisElement, AlgebraElementRef, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement, ModuleElement},
     module::{Module, SteenrodModule, steenrod_module},
 };
 use criterion::{BenchmarkGroup, Throughput, measurement::WallTime};
@@ -108,8 +108,8 @@ pub fn bench_algebra_multiplication<A: Algebra>(
                         algebra.multiply_element_by_element(
                             scratch.as_slice_mut(),
                             1,
-                            AlgebraElementRef::new(r_degree, r.as_slice()),
-                            AlgebraElementRef::new(s_degree, s.as_slice()),
+                            AlgebraElement::new(r_degree, r.as_slice()),
+                            AlgebraElement::new(s_degree, s.as_slice()),
                         );
                         black_box(&scratch);
                     });
@@ -234,7 +234,7 @@ pub fn bench_module_action(
                                 scratch.as_slice_mut(),
                                 1,
                                 AlgebraBasisElement::new(op_degree, op_idx),
-                                ModuleElementRef::new(*mod_degree, input.as_slice()),
+                                ModuleElement::new(*mod_degree, input.as_slice()),
                             );
                         }
                         black_box(&scratch);

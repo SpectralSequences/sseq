@@ -9,7 +9,7 @@ use once::OnceBiVec;
 
 use crate::{
     algebra::MuAlgebra,
-    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{
         Module, MuFreeModule,
         free_module::{OpGenCursor, OperationGeneratorPair},
@@ -64,7 +64,7 @@ where
                 result,
                 coeff,
                 AlgebraBasisElement::new(operation_degree, operation_index),
-                ModuleElementRef::new(
+                ModuleElement::new(
                     generator_degree - self.degree_shift,
                     output_on_generator.as_slice(),
                 ),
@@ -104,7 +104,7 @@ where
 
     /// Reuses one cursor across the terms of `input`, which `iter_nonzero` yields in ascending
     /// order.
-    fn apply(&self, mut result: FpSliceMut, coeff: u32, input: ModuleElementRef<'_>) {
+    fn apply(&self, mut result: FpSliceMut, coeff: u32, input: ModuleElement<'_>) {
         let input_degree = input.degree();
         let input = input.vec();
         assert!(input_degree >= self.source.min_degree());

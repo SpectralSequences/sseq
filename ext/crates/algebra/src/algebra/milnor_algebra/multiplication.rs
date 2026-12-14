@@ -8,7 +8,7 @@ use fp::{
 use super::{MilnorAlgebraInner, MilnorBasisElement, MilnorShape, PPart, PPartEntry, antidiagonal};
 use crate::{
     algebra::{Algebra, UnstableAlgebra},
-    element::{AlgebraBasisElement, AlgebraElementRef},
+    element::{AlgebraBasisElement, AlgebraElement},
 };
 
 // Multiplication logic
@@ -206,7 +206,7 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         res: FpSliceMut,
         coef: u32,
         m1: MilnorBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
     ) {
         PPartAllocation::with_local(|allocation| {
             self.multiply_basis_by_element_with_allocation(res, coef, m1, s, allocation)
@@ -219,7 +219,7 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         mut res: FpSliceMut,
         coef: u32,
         m1: MilnorBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
         mut allocation: PPartAllocation,
     ) -> PPartAllocation {
         for (s_i, c) in s.terms() {

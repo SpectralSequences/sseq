@@ -3,7 +3,7 @@ use std::sync::Arc;
 use fp::vector::FpSliceMut;
 
 use crate::{
-    element::{AlgebraBasisElement, AlgebraElementRef, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement, ModuleElement},
     module::{Module, ZeroModule},
 };
 
@@ -23,8 +23,8 @@ impl<M: Module> SuspensionModule<M> {
     }
 
     /// The element of the inner module that `x` is the suspension of.
-    fn unshift<'a>(&self, x: ModuleElementRef<'a>) -> ModuleElementRef<'a> {
-        ModuleElementRef::new(x.degree() - self.shift, x.vec())
+    fn unshift<'a>(&self, x: &'a ModuleElement<'_>) -> ModuleElement<'a> {
+        ModuleElement::new(x.degree() - self.shift, x.vec())
     }
 }
 
@@ -71,35 +71,35 @@ impl<M: Module> Module for SuspensionModule<M> {
         result: FpSliceMut,
         coeff: u32,
         op: AlgebraBasisElement,
-        input: ModuleElementRef<'_>,
+        input: ModuleElement<'_>,
     ) {
-        self.inner.act(result, coeff, op, self.unshift(input));
+        self.inner.act(result, coeff, op, self.unshift(&input));
     }
 
     fn act_by_element(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op: AlgebraElementRef<'_>,
-        input: ModuleElementRef<'_>,
+        op: AlgebraElement<'_>,
+        input: ModuleElement<'_>,
     ) {
         self.inner
-            .act_by_element(result, coeff, op, self.unshift(input));
+            .act_by_element(result, coeff, op, self.unshift(&input));
     }
 
     fn act_by_element_on_basis(
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op: AlgebraElementRef<'_>,
+        op: AlgebraElement<'_>,
         x: ModuleBasisElement,
     ) {
         self.inner
             .act_by_element_on_basis(result, coeff, op, self.unshift_basis(x));
     }
 
-    fn element_to_string(&self, element: ModuleElementRef<'_>) -> String {
-        self.inner.element_to_string(self.unshift(element))
+    fn element_to_string(&self, element: ModuleElement<'_>) -> String {
+        self.inner.element_to_string(self.unshift(&element))
     }
 
     fn algebra(&self) -> std::sync::Arc<Self::Algebra> {

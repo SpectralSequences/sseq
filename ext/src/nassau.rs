@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use algebra::{
     Algebra, combinatorics,
-    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     milnor_algebra::{MilnorAlgebra, MilnorBasisElement, MilnorProfile, PPart, PPartEntry},
     module::{
         FreeModule, GeneratorData, Module, ZeroModule,
@@ -1341,7 +1341,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             assert!(
                 dx.is_zero(),
                 "remainder non-zero at {b}\nAlgebra: {subalgebra}\ndx: {}",
-                target.element_to_string(ModuleElementRef::new(b.t(), dx.as_slice()))
+                target.element_to_string(ModuleElement::new(b.t(), dx.as_slice()))
             );
         }
         Ok(true)
@@ -1487,7 +1487,7 @@ mod tests {
                 dd.apply(
                     ddx.as_slice_mut(),
                     1,
-                    ModuleElementRef::new(b.t(), dx.as_slice()),
+                    ModuleElement::new(b.t(), dx.as_slice()),
                 );
                 assert!(ddx.is_zero(), "d^2 != 0 on generator {i} at {b}");
             }
@@ -1632,11 +1632,7 @@ mod tests {
                         let mut e = FpVector::new(p, source_dim);
                         e.set_entry(i, 1);
                         let mut v = FpVector::new(p, target_dim);
-                        d.apply(
-                            v.as_slice_mut(),
-                            c,
-                            ModuleElementRef::new(b.t(), e.as_slice()),
-                        );
+                        d.apply(v.as_slice_mut(), c, ModuleElement::new(b.t(), e.as_slice()));
                         v
                     })
                     .collect();
@@ -1647,7 +1643,7 @@ mod tests {
                     d.apply(
                         image.as_slice_mut(),
                         1,
-                        ModuleElementRef::new(b.t(), result.as_slice()),
+                        ModuleElement::new(b.t(), result.as_slice()),
                     );
                     assert_eq!(&image, input, "lift fails at {b}");
                 }

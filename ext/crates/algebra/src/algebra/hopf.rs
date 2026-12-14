@@ -54,12 +54,12 @@ impl<A: Bialgebra> Antipode<A> {
     }
 
     /// $\chi$ of the basis element `x`. Requires the algebra basis computed through its degree.
-    pub fn apply(&self, x: AlgebraBasisElement) -> AlgebraElement {
+    pub fn apply(&self, x: AlgebraBasisElement) -> AlgebraElement<'static> {
         AlgebraElement::new(x.degree(), self.apply_vec(x))
     }
 
     /// $\chi$ of a general element `x` (the linear extension).
-    pub fn apply_element(&self, x: &AlgebraElement) -> AlgebraElement {
+    pub fn apply_element(&self, x: &AlgebraElement<'_>) -> AlgebraElement<'static> {
         let mut out = AlgebraElement::zero(self.prime(), x.degree(), x.vec().len());
         for (b, coeff) in x.terms() {
             out.vec_mut().add(self.apply_vec(b).as_slice(), coeff);

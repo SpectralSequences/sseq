@@ -4,14 +4,14 @@ use fp::vector::FpVector;
 use fp::{prime::ValidPrime, vector::FpSliceMut};
 use itertools::Itertools;
 
-use crate::element::{AlgebraBasisElement, AlgebraElementRef};
+use crate::element::{AlgebraBasisElement, AlgebraElement};
 
 /// A graded algebra over $\mathbb{F}_p$.
 ///
 /// Each degree is finite dimensional, and equipped with a distinguished ordered basis. Basis
 /// elements are [`AlgebraBasisElement`]s, a signed degree with an unsigned index, while a general
 /// element of a given degree is an [`AlgebraElement`](crate::element::AlgebraElement), an
-/// [`FpVector`] given in terms of that degree's basis, or an [`AlgebraElementRef`] borrowing one.
+/// [`FpVector`] given in terms of that degree's basis, or an [`AlgebraElement<'_>`] borrowing one.
 ///
 /// These algebras are frequently infinite-dimensional, so we must construct the representation
 /// lazily. The function [`Algebra::compute_basis()`] will request that book-keeping information
@@ -74,7 +74,7 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         mut result: FpSliceMut,
         coeff: u32,
         r: AlgebraBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
     ) {
         let p = self.prime();
         for (s_i, v) in s.terms() {
@@ -90,7 +90,7 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
         s: AlgebraBasisElement,
     ) {
         let p = self.prime();
@@ -107,12 +107,12 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
-        s: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
+        s: AlgebraElement<'_>,
     ) {
         let p = self.prime();
         for (s_i, v) in s.terms() {
-            self.multiply_element_by_basis_element(result.copy(), (coeff * v) % p, r, s_i);
+            self.multiply_element_by_basis_element(result.copy(), (coeff * v) % p, r.view(), s_i);
         }
     }
 
@@ -156,7 +156,7 @@ pub trait Algebra: std::fmt::Display + Send + Sync + 'static {
     fn basis_element_from_string(&self, elt: &str) -> Option<AlgebraBasisElement>;
 
     /// Converts a general element into a string for display.
-    fn element_to_string(&self, element: AlgebraElementRef<'_>) -> String {
+    fn element_to_string(&self, element: AlgebraElement<'_>) -> String {
         let result = element
             .terms()
             .map(|(b, value)| {
@@ -200,7 +200,7 @@ pub trait UnstableAlgebra: Algebra {
         mut result: FpSliceMut,
         coeff: u32,
         r: AlgebraBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
         excess: i32,
     ) {
         let p = self.prime();
@@ -217,7 +217,7 @@ pub trait UnstableAlgebra: Algebra {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
         s: AlgebraBasisElement,
         excess: i32,
     ) {
@@ -235,8 +235,8 @@ pub trait UnstableAlgebra: Algebra {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
-        s: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
+        s: AlgebraElement<'_>,
         excess: i32,
     ) {
         let p = self.prime();
@@ -244,7 +244,7 @@ pub trait UnstableAlgebra: Algebra {
             self.multiply_element_by_basis_element_unstable(
                 result.copy(),
                 (coeff * v) % p,
-                r,
+                r.view(),
                 s_i,
                 excess,
             );
@@ -274,7 +274,7 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         result: FpSliceMut,
         coeff: u32,
         r: AlgebraBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
         excess: i32,
     );
 
@@ -286,7 +286,7 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
         s: AlgebraBasisElement,
         excess: i32,
     );
@@ -299,8 +299,8 @@ pub trait MuAlgebra<const U: bool>: Algebra {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
-        s: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
+        s: AlgebraElement<'_>,
         excess: i32,
     );
 }
@@ -326,7 +326,7 @@ impl<A: Algebra> MuAlgebra<false> for A {
         result: FpSliceMut,
         coeff: u32,
         r: AlgebraBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
         _excess: i32,
     ) {
         self.multiply_basis_element_by_element(result, coeff, r, s)
@@ -336,7 +336,7 @@ impl<A: Algebra> MuAlgebra<false> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
         s: AlgebraBasisElement,
         _excess: i32,
     ) {
@@ -347,8 +347,8 @@ impl<A: Algebra> MuAlgebra<false> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
-        s: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
+        s: AlgebraElement<'_>,
         _excess: i32,
     ) {
         self.multiply_element_by_element(result, coeff, r, s)
@@ -376,7 +376,7 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
         result: FpSliceMut,
         coeff: u32,
         r: AlgebraBasisElement,
-        s: AlgebraElementRef<'_>,
+        s: AlgebraElement<'_>,
         excess: i32,
     ) {
         UnstableAlgebra::multiply_basis_element_by_element_unstable(
@@ -388,7 +388,7 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
         s: AlgebraBasisElement,
         excess: i32,
     ) {
@@ -401,8 +401,8 @@ impl<A: UnstableAlgebra> MuAlgebra<true> for A {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        r: AlgebraElementRef<'_>,
-        s: AlgebraElementRef<'_>,
+        r: AlgebraElement<'_>,
+        s: AlgebraElement<'_>,
         excess: i32,
     ) {
         UnstableAlgebra::multiply_element_by_element_unstable(self, result, coeff, r, s, excess)

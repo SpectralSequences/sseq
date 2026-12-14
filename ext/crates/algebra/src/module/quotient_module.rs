@@ -8,7 +8,7 @@ use fp::{
 };
 
 use crate::{
-    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{Module, ZeroModule},
 };
 
@@ -77,7 +77,7 @@ impl<M: Module> QuotientModule<M> {
     }
 
     /// Quotients out by `element`, unless its degree is above the truncation.
-    pub fn quotient(&mut self, element: ModuleElementRef<'_>) {
+    pub fn quotient(&mut self, element: ModuleElement<'_>) {
         let degree = element.degree();
         if degree <= self.truncation {
             self.subspaces[degree].add_vector(element.vec());

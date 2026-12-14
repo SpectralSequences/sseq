@@ -6,7 +6,7 @@ use itertools::Itertools;
 
 use crate::{
     algebra::Algebra,
-    element::{AlgebraBasisElement, AlgebraElementRef, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement, ModuleElement},
 };
 
 /// A bounded below module over an algebra.
@@ -109,7 +109,7 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         result: FpSliceMut,
         coeff: u32,
         op: AlgebraBasisElement,
-        input: ModuleElementRef<'_>,
+        input: ModuleElement<'_>,
     ) -> Result<(), ActError> {
         let (op_degree, op_index) = (op.degree(), op.idx());
         let input_degree = input.degree();
@@ -189,7 +189,7 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         mut result: FpSliceMut,
         coeff: u32,
         op: AlgebraBasisElement,
-        input: ModuleElementRef<'_>,
+        input: ModuleElement<'_>,
     ) {
         assert!(input.vec().len() <= self.dimension(input.degree()));
         let p = self.prime();
@@ -202,14 +202,14 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op: AlgebraElementRef<'_>,
-        input: ModuleElementRef<'_>,
+        op: AlgebraElement<'_>,
+        input: ModuleElement<'_>,
     ) {
         assert_eq!(input.vec().len(), self.dimension(input.degree()));
         assert_eq!(op.vec().len(), self.algebra().dimension(op.degree()));
         let p = self.prime();
         for (op_i, v) in op.terms() {
-            self.act(result.copy(), (coeff * v) % p, op_i, input);
+            self.act(result.copy(), (coeff * v) % p, op_i, input.view());
         }
     }
 
@@ -217,7 +217,7 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op: AlgebraElementRef<'_>,
+        op: AlgebraElement<'_>,
         x: ModuleBasisElement,
     ) {
         assert_eq!(op.vec().len(), self.algebra().dimension(op.degree()));
@@ -229,7 +229,7 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
 
     /// Gives the name of an element. The default implementation is derived from
     /// [`Module::basis_element_to_string`] in the obvious way.
-    fn element_to_string(&self, element: ModuleElementRef<'_>) -> String {
+    fn element_to_string(&self, element: ModuleElement<'_>) -> String {
         let result = element
             .terms()
             .map(|(x, value)| {

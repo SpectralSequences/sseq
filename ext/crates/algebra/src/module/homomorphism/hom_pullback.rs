@@ -7,7 +7,7 @@ use fp::{
 use once::OnceBiVec;
 
 use crate::{
-    element::{AlgebraElementRef, ModuleBasisElement},
+    element::{AlgebraElement, ModuleBasisElement},
     module::{
         FreeModule, HomModule, Module,
         block_structure::GeneratorBasisEltPair,
@@ -129,7 +129,7 @@ impl<M: Module> ModuleHomomorphism for HomPullback<M> {
             target_module.act_by_element_on_basis(
                 result.slice_mut(target_range.start, target_range.end),
                 coeff,
-                AlgebraElementRef::new(target_gen_deg - degree_shift - *generator_degree, slice),
+                AlgebraElement::new(target_gen_deg - degree_shift - *generator_degree, slice),
                 ModuleBasisElement::new(*generator_degree - fn_degree, *basis_index),
             );
         }

@@ -156,7 +156,7 @@ mod double {
         use std::sync::Arc;
 
         use algebra::{
-            element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+            element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
             module::{Module, homomorphism::ModuleHomomorphism},
         };
         use fp::{
@@ -267,7 +267,7 @@ mod double {
                 result: FpSliceMut,
                 coeff: u32,
                 op: AlgebraBasisElement,
-                input: ModuleElementRef<'_>,
+                input: ModuleElement<'_>,
             ) {
                 if op.degree() % 2 == 1 {
                     return;
@@ -277,14 +277,14 @@ mod double {
                         result,
                         coeff,
                         op,
-                        ModuleElementRef::new(input.degree() / 2, input.vec()),
+                        ModuleElement::new(input.degree() / 2, input.vec()),
                     );
                 }
             }
 
             /// Gives the name of an element. The default implementation is derived from
             /// [`Module::basis_element_to_string`] in the obvious way.
-            fn element_to_string(&self, element: ModuleElementRef<'_>) -> String {
+            fn element_to_string(&self, element: ModuleElement<'_>) -> String {
                 self.inner.element_to_string(element)
             }
         }
@@ -348,12 +348,12 @@ mod double {
                 )
             }
 
-            fn apply(&self, result: FpSliceMut, coeff: u32, input: ModuleElementRef<'_>) {
+            fn apply(&self, result: FpSliceMut, coeff: u32, input: ModuleElement<'_>) {
                 if input.degree() % 2 == 0 {
                     self.inner.apply(
                         result,
                         coeff,
-                        ModuleElementRef::new(input.degree() / 2, input.vec()),
+                        ModuleElement::new(input.degree() / 2, input.vec()),
                     )
                 }
             }
@@ -405,11 +405,11 @@ mod double {
 
             /// Attempt to apply quasi inverse to the input. Returns whether the operation was
             /// successful. This is required to either always succeed or always fail for each degree.
-            fn apply_quasi_inverse(&self, result: FpSliceMut, input: ModuleElementRef<'_>) -> bool {
+            fn apply_quasi_inverse(&self, result: FpSliceMut, input: ModuleElement<'_>) -> bool {
                 if input.degree() % 2 == 0 {
                     self.inner.apply_quasi_inverse(
                         result,
-                        ModuleElementRef::new(input.degree() / 2, input.vec()),
+                        ModuleElement::new(input.degree() / 2, input.vec()),
                     )
                 } else {
                     true

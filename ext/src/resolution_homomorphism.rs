@@ -4,7 +4,7 @@ use std::{ops::Range, sync::Arc};
 
 use algebra::{
     MuAlgebra,
-    element::ModuleElementRef,
+    element::ModuleElement,
     module::{
         Module,
         homomorphism::{ModuleHomomorphism, MuFreeModuleHomomorphism},
@@ -380,7 +380,7 @@ where
                 f_prev.apply(
                     fdx_vector.as_slice_mut(),
                     1,
-                    ModuleElementRef::new(input.t(), dx_vector.as_slice()),
+                    ModuleElement::new(input.t(), dx_vector.as_slice()),
                 );
                 Some(fdx_vector)
             }
@@ -478,7 +478,7 @@ where
                 for (output_vec, input) in std::iter::zip(&mut outputs, m.iter()) {
                     assert!(chain_map.apply_quasi_inverse(
                         output_vec.as_slice_mut(),
-                        ModuleElementRef::new(output.t(), input),
+                        ModuleElement::new(output.t(), input),
                     ));
                 }
                 outputs
@@ -582,7 +582,7 @@ pub(crate) mod secondary {
     use std::sync::Arc;
 
     use algebra::{
-        element::ModuleElementRef,
+        element::ModuleElement,
         module::{Module, homomorphism::ModuleHomomorphism},
         pair_algebra::PairAlgebra,
     };
@@ -734,7 +734,7 @@ pub(crate) mod secondary {
             self.underlying.get_map(g.s() - 2).apply(
                 result.as_slice_mut(),
                 1,
-                ModuleElementRef::new(
+                ModuleElement::new(
                     g.t() - 1,
                     self.source
                         .homotopy(g.s())

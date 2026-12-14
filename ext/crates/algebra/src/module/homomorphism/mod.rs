@@ -7,7 +7,7 @@ use fp::{
 };
 
 use crate::{
-    element::{ModuleBasisElement, ModuleElementRef},
+    element::{ModuleBasisElement, ModuleElement},
     module::Module,
 };
 
@@ -73,7 +73,7 @@ pub trait ModuleHomomorphism: Send + Sync {
     #[allow(unused_variables)]
     fn compute_auxiliary_data_through_degree(&self, degree: i32) {}
 
-    fn apply(&self, mut result: FpSliceMut, coeff: u32, input: ModuleElementRef<'_>) {
+    fn apply(&self, mut result: FpSliceMut, coeff: u32, input: ModuleElement<'_>) {
         let p = self.prime();
         for (x, v) in input.terms() {
             self.apply_to_basis_element(result.copy(), (coeff * v) % p, x);
@@ -156,7 +156,7 @@ pub trait ModuleHomomorphism: Send + Sync {
     /// Attempt to apply quasi inverse to the input. Returns whether the operation was
     /// successful. This is required to either always succeed or always fail for each degree.
     #[must_use]
-    fn apply_quasi_inverse(&self, result: FpSliceMut, input: ModuleElementRef<'_>) -> bool {
+    fn apply_quasi_inverse(&self, result: FpSliceMut, input: ModuleElement<'_>) -> bool {
         if let Some(qi) = self.quasi_inverse(input.degree()) {
             qi.apply(result, 1, input.vec());
             true

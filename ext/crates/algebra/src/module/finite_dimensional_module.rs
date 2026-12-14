@@ -8,7 +8,7 @@ use serde_json::{json, value::Value};
 
 use crate::{
     algebra::{Algebra, GeneratedAlgebra},
-    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{Module, ModuleFailedRelationError, ZeroModule},
 };
 
@@ -113,8 +113,8 @@ impl<A: Algebra> FiniteDimensionalModule<A> {
                         self.algebra
                             .basis_element_to_string(AlgebraBasisElement::new(x.1 - x.0, x.2)),
                         self.basis_element_to_string(ModuleBasisElement::new(x.0, x.3)),
-                        self.element_to_string(ModuleElementRef::new(x.1, x.4.as_slice())),
-                        self.element_to_string(ModuleElementRef::new(x.1, x.5.as_slice()))
+                        self.element_to_string(ModuleElement::new(x.1, x.4.as_slice())),
+                        self.element_to_string(ModuleElement::new(x.1, x.5.as_slice()))
                     );
                 }
                 return Err(err_string);
@@ -567,7 +567,7 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
                         output_vec.as_slice_mut(),
                         coef,
                         op_1,
-                        ModuleElementRef::new(intermediate_degree, tmp_output.as_slice()),
+                        ModuleElement::new(intermediate_degree, tmp_output.as_slice()),
                     );
                 }
 
@@ -586,10 +586,8 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
                         relation_string.pop();
                     }
 
-                    let value_string = self.element_to_string(ModuleElementRef::new(
-                        output_deg,
-                        output_vec.as_slice(),
-                    ));
+                    let value_string = self
+                        .element_to_string(ModuleElement::new(output_deg, output_vec.as_slice()));
                     return Err(ModuleFailedRelationError {
                         relation: relation_string,
                         value: value_string,
@@ -637,7 +635,7 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
                         output_vec.as_slice_mut(),
                         coef,
                         op_1,
-                        ModuleElementRef::new(
+                        ModuleElement::new(
                             intermediate_degree,
                             tmp_output.slice(0, intermediate_dim),
                         ),
@@ -673,7 +671,7 @@ impl<A: GeneratedAlgebra> FiniteDimensionalModule<A> {
                             "{} {} = {}",
                             algebra.generator_to_string(op),
                             self.gen_names[input_degree][input_idx],
-                            self.element_to_string(ModuleElementRef::new(
+                            self.element_to_string(ModuleElement::new(
                                 output_degree,
                                 vec.as_slice()
                             ))
@@ -841,7 +839,7 @@ mod tests {
                     result_try.as_slice_mut(),
                     1,
                     AlgebraBasisElement::new(1, 0),
-                    ModuleElementRef::new(0, input.as_slice())
+                    ModuleElement::new(0, input.as_slice())
                 )
                 .is_ok()
         );
@@ -849,7 +847,7 @@ mod tests {
             result_direct.as_slice_mut(),
             1,
             AlgebraBasisElement::new(1, 0),
-            ModuleElementRef::new(0, input.as_slice()),
+            ModuleElement::new(0, input.as_slice()),
         );
         assert_eq!(result_try, result_direct);
 
@@ -860,7 +858,7 @@ mod tests {
                 result.as_slice_mut(),
                 1,
                 AlgebraBasisElement::new(1, 999),
-                ModuleElementRef::new(0, input.as_slice())
+                ModuleElement::new(0, input.as_slice())
             ),
             Err(ActError::IndexOutOfRange(_))
         ));
@@ -874,7 +872,7 @@ mod tests {
                 result.as_slice_mut(),
                 1,
                 AlgebraBasisElement::new(1, 0),
-                ModuleElementRef::new(0, long_input.as_slice())
+                ModuleElement::new(0, long_input.as_slice())
             ),
             Err(ActError::InvalidInput(_))
         ));

@@ -1,4 +1,4 @@
-use algebra::{element::AlgebraElementRef, steenrod_evaluator::SteenrodEvaluator, Algebra};
+use algebra::{element::AlgebraElement, steenrod_evaluator::SteenrodEvaluator, Algebra};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -16,7 +16,7 @@ impl SteenrodCalculator {
             .map(|(d, v)| {
                 self.0
                     .adem
-                    .element_to_string(AlgebraElementRef::new(d, v.as_slice()))
+                    .element_to_string(AlgebraElement::new(d, v.as_slice()))
             })
             .map_err(|e| JsValue::from(e.to_string()))
     }
@@ -27,7 +27,7 @@ impl SteenrodCalculator {
             .map(|(d, v)| {
                 self.0
                     .milnor
-                    .element_to_string(AlgebraElementRef::new(d, v.as_slice()))
+                    .element_to_string(AlgebraElement::new(d, v.as_slice()))
             })
             .map_err(|e| JsValue::from(e.to_string()))
     }

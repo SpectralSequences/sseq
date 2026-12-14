@@ -9,7 +9,7 @@ use once::{OnceBiVec, OnceVec};
 
 use crate::{
     algebra::MuAlgebra,
-    element::{AlgebraBasisElement, AlgebraElementRef, ModuleBasisElement, ModuleElementRef},
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement, ModuleElement},
     module::{Module, ZeroModule},
 };
 
@@ -218,7 +218,7 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
         mut result: FpSliceMut,
         coeff: u32,
         op: AlgebraBasisElement,
-        input: ModuleElementRef<'_>,
+        input: ModuleElement<'_>,
     ) {
         let (op_degree, input_degree) = (op.degree(), input.degree());
         let input = input.vec();
@@ -236,7 +236,7 @@ impl<const U: bool, A: MuAlgebra<U>> Module for MuFreeModule<U, A> {
                 result.slice_mut(output_start, output_end),
                 coeff,
                 op,
-                AlgebraElementRef::new(input_degree - gen_deg, input_slice),
+                AlgebraElement::new(input_degree - gen_deg, input_slice),
                 gen_deg,
             );
         }

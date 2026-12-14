@@ -11,7 +11,7 @@ use crate::{
         UnstableAlgebra,
         milnor_algebra::{MilnorProfile, SteenrodKind},
     },
-    element::{AlgebraBasisElement, AlgebraElementRef},
+    element::{AlgebraBasisElement, AlgebraElement},
     pair_algebra::PairAlgebra,
 };
 
@@ -266,7 +266,7 @@ impl PairAlgebra for AdemAlgebra {
         &self,
         _result: FpSliceMut,
         _coeff: u32,
-        _r: AlgebraElementRef<'_>,
+        _r: AlgebraElement<'_>,
         _s_degree: i32,
         _s: &Self::Element,
     ) {
@@ -297,8 +297,8 @@ impl PairAlgebra for SteenrodAlgebra {
         fn p_tilde(&self) -> usize;
         fn new_pair_element(&self, degree: i32) -> Self::Element;
         fn sigma_multiply_basis(&self, result: &mut Self::Element, coeff: u32, r: AlgebraBasisElement, s: AlgebraBasisElement);
-        fn sigma_multiply(&self, result: &mut Self::Element, coeff: u32, r: AlgebraElementRef<'_>, s: AlgebraElementRef<'_>);
-        fn a_multiply(&self, result: FpSliceMut, coeff: u32, r: AlgebraElementRef<'_>, s_degree: i32, s: &Self::Element);
+        fn sigma_multiply(&self, result: &mut Self::Element, coeff: u32, r: AlgebraElement<'_>, s: AlgebraElement<'_>);
+        fn a_multiply(&self, result: FpSliceMut, coeff: u32, r: AlgebraElement<'_>, s_degree: i32, s: &Self::Element);
         fn element_to_bytes(&self, elt: &Self::Element, buffer: &mut impl io::Write) -> io::Result<()>;
         fn element_from_bytes(&self, degree: i32, buffer: &mut impl io::Read) -> io::Result<Self::Element>;
     }

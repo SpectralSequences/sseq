@@ -34,7 +34,7 @@ use std::hint::black_box;
 
 use algebra::{
     Algebra, MilnorAlgebra,
-    element::{AlgebraBasisElement, AlgebraElementRef},
+    element::{AlgebraBasisElement, AlgebraElement},
 };
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use fp::{prime::TWO, vector::FpVector};
@@ -104,7 +104,7 @@ fn nassau_milnor(c: &mut Criterion) {
                             scratch.as_slice_mut(),
                             1,
                             AlgebraBasisElement::new(op_degree, i),
-                            AlgebraElementRef::new(elt_degree, elt.as_slice()),
+                            AlgebraElement::new(elt_degree, elt.as_slice()),
                         );
                     }
                     black_box(&scratch);
