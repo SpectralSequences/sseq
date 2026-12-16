@@ -288,38 +288,22 @@ where
         input: Bidegree,
         extra_images: Option<Vec<FpVector>>,
     ) -> Range<i32> {
-        match self.prepare_step(input, extra_images) {
-            StepPrep::Done(range) => range,
-            StepPrep::NeedsLift(mut pending) => {
-                let p = self.source.prime();
-                let mut results =
-                    vec![FpVector::new(p, pending.fx_dimension); pending.fdx_vectors.len()];
-                if !pending.fdx_vectors.is_empty() {
-                    assert!(self.target.apply_quasi_inverse(
-                        &mut results,
-                        pending.output,
-                        &pending.fdx_vectors
-                    ));
-                }
-                self.finish_step(&mut pending, &results)
-            }
-        }
+        self.prepare_step(input, extra_images)
+            .solve(&*self.target, input - self.shift)
+            .unwrap_or_else(|e| panic!("{e:#}"))
     }
 
     /// The part of a lift step *before* the quasi-inverse solve: it resolves the cases that need no
     /// quasi-inverse (already computed, loaded from the save store, zero-dimensional, or an
-    /// augmentation step) itself, returning [`StepPrep::Done`]; otherwise it returns
-    /// [`StepPrep::NeedsLift`] carrying the fdx vectors to lift at `output = input - shift` and the
-    /// partially-filled outputs, to be completed by [`Self::finish_step`].
-    ///
-    /// Splitting the step this way lets [`MultiLift`](crate::lift::MultiLift) gather the fdx
-    /// vectors of many maps at a common output bidegree and issue a single batched
-    /// `apply_quasi_inverse`.
+    /// augmentation step) itself, returning [`LiftPrep::Done`]; otherwise it returns
+    /// [`LiftPrep::NeedsLift`] with the fdx vectors to lift at `output = input - shift`, whose
+    /// `finish` scatters the lifts into the outputs, persists the chain map and registers the
+    /// generators.
     pub(crate) fn prepare_step(
         &self,
         input: Bidegree,
         extra_images: Option<Vec<FpVector>>,
-    ) -> StepPrep {
+    ) -> LiftPrep<'_> {
         let output = input - self.shift;
         assert!(self.target.has_computed_bidegree(output));
         assert!(self.source.has_computed_bidegree(input));
@@ -329,7 +313,7 @@ where
         if input.t() < f_cur.next_degree() {
             assert!(extra_images.is_none());
             // We need to signal to compute the dependents of this
-            return StepPrep::Done(input.t()..input.t() + 1);
+            return LiftPrep::Done(input.t()..input.t() + 1);
         }
 
         let p = self.source.prime();
@@ -338,7 +322,7 @@ where
         let fx_dimension = f_cur.target().dimension(output.t());
 
         if num_gens == 0 || fx_dimension == 0 {
-            return StepPrep::Done(f_cur.add_generators_from_rows_ooo(
+            return LiftPrep::Done(f_cur.add_generators_from_rows_ooo(
                 input.t(),
                 vec![FpVector::new(p, fx_dimension); num_gens],
             ));
@@ -358,14 +342,14 @@ where
                     }),
                 );
             }
-            return StepPrep::Done(f_cur.add_generators_from_rows_ooo(input.t(), outputs));
+            return LiftPrep::Done(f_cur.add_generators_from_rows_ooo(input.t(), outputs));
         }
 
         if output.s() == 0 {
             let outputs =
                 extra_images.unwrap_or_else(|| vec![FpVector::new(p, fx_dimension); num_gens]);
             self.save_chain_map(input, &outputs);
-            return StepPrep::Done(f_cur.add_generators_from_rows_ooo(input.t(), outputs));
+            return LiftPrep::Done(f_cur.add_generators_from_rows_ooo(input.t(), outputs));
         }
 
         let mut outputs = vec![FpVector::new(p, fx_dimension); num_gens];
@@ -418,31 +402,18 @@ where
                 .flatten()
                 .collect();
 
-        StepPrep::NeedsLift(PendingStep {
-            input,
-            output,
-            outputs,
-            fdx_vectors,
-            qi_rows,
-            fx_dimension,
+        LiftPrep::NeedsLift(LiftRequest {
+            inputs: fdx_vectors,
+            // `results[i]` fills output row `qi_rows[i]`; the other rows hold the extra images.
+            finish: Box::new(move |results| {
+                assert_eq!(results.len(), qi_rows.len());
+                for (&k, result) in qi_rows.iter().zip(results) {
+                    outputs[k].assign(result);
+                }
+                self.save_chain_map(input, &outputs);
+                Ok(f_cur.add_generators_from_rows_ooo(input.t(), outputs))
+            }),
         })
-    }
-
-    /// Complete a lift step: scatter the lifted `results` into the pending outputs, persist the
-    /// chain map, and register the generators. `results[i]` is the lift of `pending.fdx_vectors[i]`
-    /// and fills output row `pending.qi_rows[i]`.
-    pub(crate) fn finish_step(
-        &self,
-        pending: &mut PendingStep,
-        results: &[FpVector],
-    ) -> Range<i32> {
-        assert_eq!(results.len(), pending.qi_rows.len());
-        for (&k, result) in pending.qi_rows.iter().zip(results) {
-            pending.outputs[k].assign(result);
-        }
-        self.save_chain_map(pending.input, &pending.outputs);
-        self.get_map(pending.input.s())
-            .add_generators_from_rows_ooo(pending.input.t(), std::mem::take(&mut pending.outputs))
     }
 
     /// Write the chain map's value at `input` to the save store, if there is one to write to.
@@ -459,23 +430,6 @@ where
     }
 }
 
-/// Outcome of [`MuResolutionHomomorphism::prepare_step`]; see [`LiftPrep`].
-pub(crate) type StepPrep = LiftPrep<PendingStep>;
-
-/// A lift step awaiting its quasi-inverse solve; see [`MuResolutionHomomorphism::prepare_step`].
-pub(crate) struct PendingStep {
-    input: Bidegree,
-    output: Bidegree,
-    /// Outputs with the extra-image rows filled and the quasi-inverse rows left zero.
-    outputs: Vec<FpVector>,
-    /// The vectors to lift (`d(f(x))` preimages), one per non-zero-differential generator.
-    fdx_vectors: Vec<FpVector>,
-    /// `qi_rows[i]` is the output row that `fdx_vectors[i]`'s lift fills.
-    qi_rows: Vec<usize>,
-    /// Dimension of each lifted result (the target module dimension at `output`).
-    fx_dimension: usize,
-}
-
 impl<const U: bool, CC1, CC2> Liftable for MuResolutionHomomorphism<U, CC1, CC2>
 where
     CC1: FreeChainComplex<U>,
@@ -490,18 +444,7 @@ where
         {
             return None;
         }
-        match self.prepare_step(input, None) {
-            StepPrep::Done(_) => None,
-            StepPrep::NeedsLift(mut pending) => {
-                let inputs = std::mem::take(&mut pending.fdx_vectors);
-                Some(LiftRequest {
-                    inputs,
-                    finish: Box::new(move |results| {
-                        self.finish_step(&mut pending, results);
-                    }),
-                })
-            }
-        }
+        self.prepare_step(input, None).into_request()
     }
 
     fn lifts_through(&self, target: &dyn std::any::Any) -> bool {

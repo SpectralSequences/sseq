@@ -525,39 +525,25 @@ pub trait SecondaryLift: Sync + Sized {
     /// `self.try_compute_homotopy_step(b).unwrap()`.
     #[tracing::instrument(skip(self), fields(%b))]
     fn try_compute_homotopy_step(&self, b: Bidegree) -> anyhow::Result<std::ops::Range<i32>> {
-        match self.prepare_homotopy_step(b) {
-            SecondaryHomotopyPrep::Done(range) => Ok(range),
-            SecondaryHomotopyPrep::NeedsLift(pending) => {
-                let p = self.prime();
-                let mut results = vec![FpVector::new(p, pending.target_dim); pending.num_gens];
-                anyhow::ensure!(
-                    self.target().apply_quasi_inverse(
-                        &mut results,
-                        pending.target_b,
-                        &pending.intermediates,
-                    ),
-                    "secondary: failed to apply quasi-inverse at {b}; the input likely does not \
-                     lift"
-                );
-                self.finish_homotopy_step(pending, &results)
-            }
-        }
+        let target_b = b - self.shift() - Bidegree::s_t(0, 1);
+        self.prepare_homotopy_step(b)
+            .solve(&*self.target(), target_b)
     }
 
     /// The part of a homotopy step *before* the quasi-inverse solve at `target_b = b - shift -
     /// (0, 1)`. Resolves the cases that need no quasi-inverse (already computed, or loaded from the
-    /// save store) itself, returning [`SecondaryHomotopyPrep::Done`]; otherwise it assembles the
-    /// intermediates to lift and returns [`SecondaryHomotopyPrep::NeedsLift`], to be completed by
-    /// [`Self::finish_homotopy_step`].
+    /// save store) itself, returning [`LiftPrep::Done`]; otherwise it returns
+    /// [`LiftPrep::NeedsLift`] with the intermediates to lift, whose `finish` verifies the lift (at
+    /// the bottom non-trivial row), persists the homotopy, deletes the consumed intermediate files
+    /// and registers the generators. `finish` fails when the input does not lift to a secondary
+    /// homotopy.
     ///
-    /// Splitting the step this way lets [`MultiLift`]
-    /// gather the intermediates of many secondary lifts sharing a target at a common bidegree and
-    /// solve them with a single batched `apply_quasi_inverse`. Assumes the intermediates have
-    /// already been computed (via [`compute_intermediates`](Self::compute_intermediates)).
-    fn prepare_homotopy_step(&self, b: Bidegree) -> SecondaryHomotopyPrep {
+    /// Assumes the intermediates have already been computed (via
+    /// [`compute_intermediates`](Self::compute_intermediates)).
+    fn prepare_homotopy_step(&self, b: Bidegree) -> LiftPrep<'_> {
         let homotopy = &self.homotopies()[b.s()];
         if homotopy.homotopies.next_degree() > b.t() {
-            return SecondaryHomotopyPrep::Done(b.t()..b.t() + 1);
+            return LiftPrep::Done(b.t()..b.t() + 1);
         }
         let p = self.prime();
         let shift = self.shift();
@@ -577,7 +563,7 @@ pub trait SecondaryLift: Sync + Sized {
             for _ in 0..num_gens {
                 results.push(FpVector::from_bytes(p, target_dim, &mut cursor).unwrap());
             }
-            return SecondaryHomotopyPrep::Done(
+            return LiftPrep::Done(
                 self.homotopies()[b.s()]
                     .homotopies
                     .add_generators_from_rows_ooo(b.t(), results),
@@ -604,75 +590,48 @@ pub trait SecondaryLift: Sync + Sized {
         let intermediates: Vec<FpVector> =
             crate::utils::parallel::guarded_map(num_gens, get_intermediate);
 
-        // The lift-validity check consumes the intermediates as they are *before* the solve, but
-        // the batched driver moves them out to lift, so keep a copy where that check runs.
-        let presolve_intermediates = if b.s() == shift.s() + 1 {
-            Some(intermediates.clone())
-        } else {
-            None
-        };
+        // The lift-validity check needs the intermediates as they are *before* the solve, but
+        // they are moved out to be lifted, so keep a copy where that check runs.
+        let presolve_intermediates = (b.s() == shift.s() + 1).then(|| intermediates.clone());
 
-        SecondaryHomotopyPrep::NeedsLift(SecondaryPending {
-            b,
-            target_b,
-            num_gens,
-            target_dim,
-            intermediates,
-            presolve_intermediates,
+        LiftPrep::NeedsLift(LiftRequest {
+            inputs: intermediates,
+            finish: Box::new(move |results| {
+                if let Some(mut check) = presolve_intermediates {
+                    // Check that we indeed had a lift.
+                    let d = target.differential(target_b.s());
+                    for (src, tgt) in std::iter::zip(results, &mut check) {
+                        d.apply(tgt.as_slice_mut(), p - 1, target_b.t(), src.as_slice());
+                        anyhow::ensure!(
+                            tgt.is_zero(),
+                            "secondary: Failed to lift at {b}. This likely indicates an invalid \
+                             input."
+                        );
+                    }
+                }
+
+                if let Some(store) = self.save_dir().store() {
+                    let mut buf = Vec::new();
+                    for row in results {
+                        row.to_bytes(&mut buf).unwrap();
+                    }
+                    store.write(SaveKind::SecondaryHomotopy, b, &buf).unwrap();
+
+                    for i in 0..num_gens {
+                        store
+                            .delete(
+                                SaveKind::SecondaryIntermediate,
+                                BidegreeGenerator::new(b, i),
+                            )
+                            .unwrap();
+                    }
+                }
+
+                Ok(self.homotopies()[b.s()]
+                    .homotopies
+                    .add_generators_from_rows_ooo(b.t(), results.to_vec()))
+            }),
         })
-    }
-
-    /// Complete a homotopy step: verify the lift (at the bottom non-trivial row), persist the
-    /// homotopy, delete the now-consumed intermediate files, and register the generators.
-    /// `results[i]` is the lift of the `i`th intermediate. See [`Self::prepare_homotopy_step`].
-    fn finish_homotopy_step(
-        &self,
-        pending: SecondaryPending,
-        results: &[FpVector],
-    ) -> anyhow::Result<std::ops::Range<i32>> {
-        let SecondaryPending {
-            b,
-            target_b,
-            num_gens,
-            presolve_intermediates,
-            ..
-        } = pending;
-        let p = self.prime();
-
-        if b.s() == self.shift().s() + 1 {
-            // Check that we indeed had a lift.
-            let mut check = presolve_intermediates
-                .expect("the pre-solve copy is populated at the bottom non-trivial row");
-            let d = self.target().differential(target_b.s());
-            for (src, tgt) in std::iter::zip(results, &mut check) {
-                d.apply(tgt.as_slice_mut(), p - 1, target_b.t(), src.as_slice());
-                anyhow::ensure!(
-                    tgt.is_zero(),
-                    "secondary: Failed to lift at {b}. This likely indicates an invalid input."
-                );
-            }
-        }
-
-        if let Some(store) = self.save_dir().store() {
-            let mut buf = Vec::new();
-            for row in results {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store.write(SaveKind::SecondaryHomotopy, b, &buf).unwrap();
-
-            for i in 0..num_gens {
-                store
-                    .delete(
-                        SaveKind::SecondaryIntermediate,
-                        BidegreeGenerator::new(b, i),
-                    )
-                    .unwrap();
-            }
-        }
-
-        Ok(self.homotopies()[b.s()]
-            .homotopies
-            .add_generators_from_rows_ooo(b.t(), results.to_vec()))
     }
 
     /// Seed the zero homotopy at the bottom row `s = shift.s()`. The homotopies there are just zero;
@@ -725,23 +684,6 @@ pub trait SecondaryLift: Sync + Sized {
     }
 }
 
-/// Outcome of [`SecondaryLift::prepare_homotopy_step`]; see [`LiftPrep`].
-pub type SecondaryHomotopyPrep = LiftPrep<SecondaryPending>;
-
-/// A secondary homotopy step awaiting its quasi-inverse solve; see
-/// [`SecondaryLift::prepare_homotopy_step`].
-pub struct SecondaryPending {
-    b: Bidegree,
-    target_b: Bidegree,
-    num_gens: usize,
-    target_dim: usize,
-    /// The intermediates to lift, one per source generator.
-    intermediates: Vec<FpVector>,
-    /// Copy of the intermediates taken before the solve, for the lift-validity check; `Some` only
-    /// at the bottom non-trivial row `b.s() == shift.s() + 1`.
-    presolve_intermediates: Option<Vec<FpVector>>,
-}
-
 /// A [`Liftable`] view of a secondary lift, so its homotopy solve can be driven by [`MultiLift`]
 /// alongside other secondary lifts that share the same target complex.
 ///
@@ -767,20 +709,7 @@ where
             return None;
         }
 
-        match lift.prepare_homotopy_step(source) {
-            SecondaryHomotopyPrep::Done(_) => None,
-            SecondaryHomotopyPrep::NeedsLift(mut pending) => {
-                let inputs = std::mem::take(&mut pending.intermediates);
-                Some(LiftRequest {
-                    inputs,
-                    finish: Box::new(move |results| {
-                        // Panics on an invalid (non-lifting) input, matching the `.unwrap()` in the
-                        // single-lift driver [`SecondaryLift::compute_homotopy_step`].
-                        lift.finish_homotopy_step(pending, results).unwrap();
-                    }),
-                })
-            }
-        }
+        lift.prepare_homotopy_step(source).into_request()
     }
 
     fn lifts_through(&self, target: &dyn std::any::Any) -> bool {

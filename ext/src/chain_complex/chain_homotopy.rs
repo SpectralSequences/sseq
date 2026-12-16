@@ -152,37 +152,23 @@ impl<
     }
 
     fn extend_step(&self, source: Bidegree) -> std::ops::Range<i32> {
-        match self.prepare_step(source) {
-            HomotopyPrep::Done(range) => range,
-            HomotopyPrep::NeedsLift(mut pending) => {
-                let p = self.prime();
-                let mut outputs =
-                    vec![FpVector::new(p, pending.target_dim); pending.scratches.len()];
-                assert!(U::apply_quasi_inverse(
-                    &*self.right.target,
-                    &mut outputs,
-                    pending.target,
-                    &pending.scratches,
-                ));
-                self.finish_step(&mut pending, &outputs)
-            }
-        }
+        let target = source + Bidegree::s_t(1, 0) - self.shift();
+        self.prepare_step(source)
+            .solve(&*self.right.target, target)
+            .unwrap_or_else(|e| panic!("{e:#}"))
     }
 
     /// The part of a homotopy step *before* the quasi-inverse solve. Resolves the cases that need
     /// no quasi-inverse (already computed, zero, or loaded from the save store) itself, returning
-    /// [`HomotopyPrep::Done`]; otherwise returns [`HomotopyPrep::NeedsLift`] with the vectors to
-    /// lift at `target = source + (1, 0) - shift`, to be completed by [`Self::finish_step`].
-    ///
-    /// Splitting the step this way lets [`MultiLift`](crate::lift::MultiLift) batch the
-    /// quasi-inverse solve of many homotopies at a shared bidegree.
-    fn prepare_step(&self, source: Bidegree) -> HomotopyPrep {
+    /// [`LiftPrep::Done`]; otherwise returns [`LiftPrep::NeedsLift`] with the vectors to lift at
+    /// `target = source + (1, 0) - shift`, whose `finish` persists and registers the lifts.
+    fn prepare_step(&self, source: Bidegree) -> LiftPrep<'_> {
         let p = self.prime();
         let shift = self.shift();
         let target = source + Bidegree::s_t(1, 0) - shift;
 
         if self.homotopies[source.s()].next_degree() > source.t() {
-            return HomotopyPrep::Done(source.t()..source.t() + 1);
+            return LiftPrep::Done(source.t()..source.t() + 1);
         }
 
         let num_gens = self
@@ -199,7 +185,7 @@ impl<
         // these values.
         if target.s() == 0 || target_dim == 0 || num_gens == 0 {
             let outputs = vec![FpVector::new(p, target_dim); num_gens];
-            return HomotopyPrep::Done(
+            return LiftPrep::Done(
                 self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs),
             );
         }
@@ -212,7 +198,7 @@ impl<
             for _ in 0..num_gens {
                 outputs.push(FpVector::from_bytes(p, target_dim, &mut cursor).unwrap());
             }
-            return HomotopyPrep::Done(
+            return LiftPrep::Done(
                 self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs),
             );
         }
@@ -279,31 +265,20 @@ impl<
 
         let scratches: Vec<FpVector> = crate::utils::parallel::guarded_map(num_gens, f);
 
-        HomotopyPrep::NeedsLift(PendingHomotopy {
-            source,
-            target,
-            target_dim,
-            scratches,
+        LiftPrep::NeedsLift(LiftRequest {
+            inputs: scratches,
+            finish: Box::new(move |outputs| {
+                if let Some(store) = self.save_dir.store() {
+                    let mut buf = Vec::new();
+                    for row in outputs {
+                        row.to_bytes(&mut buf).unwrap();
+                    }
+                    store.write(SaveKind::ChainHomotopy, source, &buf).unwrap();
+                }
+                Ok(self.homotopies[source.s()]
+                    .add_generators_from_rows_ooo(source.t(), outputs.to_vec()))
+            }),
         })
-    }
-
-    /// Complete a homotopy step: persist and register the lifted `outputs`.
-    fn finish_step(
-        &self,
-        pending: &mut PendingHomotopy,
-        outputs: &[FpVector],
-    ) -> std::ops::Range<i32> {
-        if let Some(store) = self.save_dir.store() {
-            let mut buf = Vec::new();
-            for row in outputs {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store
-                .write(SaveKind::ChainHomotopy, pending.source, &buf)
-                .unwrap();
-        }
-        self.homotopies[pending.source.s()]
-            .add_generators_from_rows_ooo(pending.source.t(), outputs.to_vec())
     }
 
     pub fn homotopy(&self, source_s: i32) -> Arc<FreeModuleHomomorphism<U::Module>> {
@@ -313,18 +288,6 @@ impl<
     pub fn save_dir(&self) -> &SaveDirectory {
         &self.save_dir
     }
-}
-
-/// Outcome of [`ChainHomotopy::prepare_step`]; see [`LiftPrep`].
-type HomotopyPrep = LiftPrep<PendingHomotopy>;
-
-/// A homotopy step awaiting its quasi-inverse solve; see [`ChainHomotopy::prepare_step`].
-struct PendingHomotopy {
-    source: Bidegree,
-    target: Bidegree,
-    target_dim: usize,
-    /// The vectors to lift, one per source generator.
-    scratches: Vec<FpVector>,
 }
 
 impl<
@@ -346,18 +309,7 @@ impl<
             return None;
         }
         self.initialize_homotopies(source.s() + 1);
-        match self.prepare_step(source) {
-            HomotopyPrep::Done(_) => None,
-            HomotopyPrep::NeedsLift(mut pending) => {
-                let inputs = std::mem::take(&mut pending.scratches);
-                Some(LiftRequest {
-                    inputs,
-                    finish: Box::new(move |outputs| {
-                        self.finish_step(&mut pending, outputs);
-                    }),
-                })
-            }
-        }
+        self.prepare_step(source).into_request()
     }
 
     fn lifts_through(&self, target: &dyn std::any::Any) -> bool {

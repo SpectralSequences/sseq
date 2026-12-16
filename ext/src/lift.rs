@@ -16,17 +16,47 @@ use sseq::coordinates::Bidegree;
 
 use crate::{chain_complex::ChainComplex, utils::parallel};
 
-/// Outcome of the `prepare` half of a lift step, generic over the pending state each implementor
-/// carries between `prepare` and `finish`.
+/// Outcome of the part of a lift step that runs before its quasi-inverse solve.
 ///
-/// The split exists so that [`MultiLift`] can gather the vectors of many steps at a bidegree before
-/// any of them is solved; a single-map caller matches on this immediately and does its own solve.
-pub enum LiftPrep<P> {
+/// A step stops there so that [`MultiLift`] can gather the vectors of many steps at a bidegree
+/// before any of them is solved; a single-map caller completes it at once with [`Self::solve`].
+pub enum LiftPrep<'a> {
     /// The step needed no quasi-inverse and is already finished; carries the range of
     /// newly-contiguous input degrees.
     Done(Range<i32>),
-    /// The step needs a quasi-inverse solve; complete it with the implementor's `finish`.
-    NeedsLift(P),
+    /// The step needs a quasi-inverse solve.
+    NeedsLift(LiftRequest<'a>),
+}
+
+impl<'a> LiftPrep<'a> {
+    /// The request still to be solved, if the step did not finish by itself.
+    pub fn into_request(self) -> Option<LiftRequest<'a>> {
+        match self {
+            Self::Done(_) => None,
+            Self::NeedsLift(request) => Some(request),
+        }
+    }
+
+    /// Complete the step by itself, lifting its inputs through `target` at bidegree `b`. Returns
+    /// the range of newly-contiguous input degrees.
+    ///
+    /// # Errors
+    ///
+    /// A [`LiftError`] if `target` cannot lift at `b`, or whatever the step's `finish` reports.
+    pub fn solve<CC: ChainComplex>(self, target: &CC, b: Bidegree) -> anyhow::Result<Range<i32>> {
+        let request = match self {
+            Self::Done(range) => return Ok(range),
+            Self::NeedsLift(request) => request,
+        };
+        let dim = target.module(b.s()).dimension(b.t());
+        let mut results = vec![FpVector::new(target.prime(), dim); request.inputs.len()];
+        if !request.inputs.is_empty()
+            && !target.apply_quasi_inverse(&mut results, b, &request.inputs)
+        {
+            return Err(LiftError { b }.into());
+        }
+        (request.finish)(&results)
+    }
 }
 
 /// Something built by a sequence of quasi-inverse solves against a common target complex, one
@@ -58,16 +88,19 @@ pub trait Liftable: Sync + Send {
     fn lifts_through(&self, target: &dyn Any) -> bool;
 }
 
-/// The inputs to lift at one bidegree together with a continuation to finish the step; see
-/// [`Liftable::prepare`].
+/// The inputs to lift at one bidegree together with a continuation to finish the step.
 pub struct LiftRequest<'a> {
     /// Vectors to lift, i.e. the `inputs` passed to `apply_quasi_inverse` at this bidegree.
     pub inputs: Vec<FpVector>,
     /// Called exactly once with the lifted `results` (`results[i]` lifts `inputs[i]`) to complete
-    /// the step (scatter the results, record generators). `Send` because [`MultiLift`] prepares the
-    /// liftables of a bidegree in parallel.
-    pub finish: Box<dyn FnOnce(&[FpVector]) + Send + 'a>,
+    /// the step (scatter the results, record generators). Returns the range of newly-contiguous
+    /// input degrees, or an error if the results show the inputs did not lift. `Send` because
+    /// [`MultiLift`] prepares the liftables of a bidegree in parallel.
+    pub finish: LiftFinish<'a>,
 }
+
+/// The continuation of a [`LiftRequest`].
+pub type LiftFinish<'a> = Box<dyn FnOnce(&[FpVector]) -> anyhow::Result<Range<i32>> + Send + 'a>;
 
 /// A [`MultiLift`] sweep stopped because the shared target could not lift at a bidegree.
 ///
@@ -220,8 +253,7 @@ impl<CC: ChainComplex + Sync> MultiLift<CC> {
         let p = self.target.prime();
 
         let mut inputs: Vec<FpVector> = Vec::new();
-        let mut finishers: Vec<(Box<dyn FnOnce(&[FpVector]) + Send + '_>, Range<usize>)> =
-            Vec::new();
+        let mut finishers: Vec<(LiftFinish<'_>, Range<usize>)> = Vec::new();
 
         // Each `prepare` reads only shared data and returns its own pending state, so the
         // liftables are independent; collecting them in order keeps the batch deterministic.
@@ -245,9 +277,10 @@ impl<CC: ChainComplex + Sync> MultiLift<CC> {
         }
         // Run every finisher, even when a liftable contributed no inputs (a zero-dimensional step):
         // its finish still has to register/extend the step so later reads of that bidegree see it.
-        // A no-input finisher receives an empty `results` slice.
+        // A no-input finisher receives an empty `results` slice. A finisher fails only on inputs
+        // that do not lift, which is a caller error rather than a missing quasi-inverse.
         for (finish, range) in finishers {
-            finish(&results[range]);
+            finish(&results[range]).unwrap_or_else(|e| panic!("{e:#}"));
         }
 
         // `completion` tracks the contiguous frontier of finished degrees per output row (s-value).
