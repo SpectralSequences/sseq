@@ -52,12 +52,13 @@ impl<T: Repr + DerefMut<Target = [Limb]>> ReprMut for T {}
 /// must not leave the `fp` library.
 ///
 /// We are generic over a number of types to provide maximal flexibility:
-/// - `A` determines whether the vector type is aligned, i.e. if it always starts on a limb
-///   boundary. This allows a number of methods to use a fast path.
 /// - `R` determines where the limbs are stored. An owned vector will own its limbs in a `Vec`, but
 ///   a (mutable) slice will hold a (mutable) reference, etc. This allows for more exotic storage
 ///   options such as `Cow` or `Arc`.
 /// - `F` is the underlying field.
+///
+/// Storage whose [`Repr::EXACT`] is true holds exactly the entries from the first limb, with zero
+/// padding, which lets some methods take a faster path.
 #[derive(Debug, Copy, Clone)]
 pub struct FqVectorBase<R, F> {
     fq: F,
@@ -194,10 +195,11 @@ impl<R: Repr, F: Field> FqVectorBase<R, F> {
         self.fq().range(self.start(), self.end())
     }
 
-    /// This function underflows if `self.end() == 0`, which happens if and only if we are taking a
-    /// slice of width 0 at the start of an `FpVector`. This should be a very rare edge case.
-    /// Dealing with the underflow properly would probably require using `saturating_sub` or
-    /// something of that nature, and that has a nontrivial (10%) performance hit.
+    /// The limbs of [`Self::limb_range`] strictly between its first and last.
+    ///
+    /// Underflows if `self.end() == 0`, which happens only for a slice of width 0 at the start of
+    /// an `FpVector`. Callers must exclude that case; the check is not made here, to keep this
+    /// path free of `saturating_sub`.
     #[inline]
     pub(super) fn limb_range_inner(&self) -> Range<usize> {
         let range = self.limb_range();
@@ -485,10 +487,35 @@ impl<'de, F: Field + Deserialize<'de>> Deserialize<'de> for FqVector<F> {
 // Accessors
 
 impl<F: Field> FqVector<F> {
+    /// The vector of `len` entries packed in `limbs`, which must be exactly the limbs needed.
+    /// Bits outside the entries are cleared, so the vector has the zero padding that equality
+    /// and hashing assume.
     pub fn from_raw_parts(fq: F, len: usize, limbs: Vec<Limb>) -> Self {
         debug_assert_eq!(limbs.len(), fq.number(len));
 
-        Self::_new(fq, limbs, 0, len)
+        let mut v = Self::_new(fq, limbs, 0, len);
+        v.clear_padding();
+        v
+    }
+
+    /// Clears the bits outside the entries: the unused top bits of every limb, and the bits past
+    /// the last entry in the last limb.
+    pub(super) fn clear_padding(&mut self) {
+        let fq = self.fq();
+        let used = fq.bit_length() * fq.entries_per_limb();
+        let limb_mask: Limb = !0 >> (crate::constants::BITS_PER_LIMB - used);
+        let last_mask = if self.is_empty() {
+            0
+        } else {
+            self.max_limb_mask()
+        };
+        let n = fq.number(self.len());
+        for limb in &mut self.limbs[..n] {
+            *limb &= limb_mask;
+        }
+        if let Some(last) = self.limbs[..n].last_mut() {
+            *last &= last_mask;
+        }
     }
 
     pub(super) fn vec_mut(&mut self) -> &mut Vec<Limb> {
@@ -548,7 +575,7 @@ impl<F: Field> FqCow<'_, F> {
     /// only the limbs holding the entries.
     pub fn into_owned(self) -> FqVector<F> {
         if self.is_owned_vector() {
-            FqVector::from_raw_parts(self.fq, self.end, self.limbs.into_owned())
+            FqVector::_new(self.fq, self.limbs.into_owned(), 0, self.end)
         } else {
             self.as_slice().to_owned()
         }
