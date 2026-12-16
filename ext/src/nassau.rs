@@ -1,6 +1,9 @@
 //! Minimal resolutions by [Nassau's algorithm](https://arxiv.org/abs/1910.04063).
 
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, LazyLock, Mutex, mpsc},
+};
 
 use algebra::{
     Algebra, combinatorics,
@@ -11,7 +14,6 @@ use algebra::{
     },
 };
 use anyhow::anyhow;
-use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 use fp::{
     matrix::{AugmentedMatrix, Matrix, Subspace},
     prime::{Prime, ValidPrime},
@@ -23,7 +25,7 @@ use sseq::coordinates::{Bidegree, BidegreeGenerator};
 
 use crate::{
     chain_complex::{AugmentedChainComplex, ChainComplex, FiniteChainComplex, FreeChainComplex},
-    save::{NassauCommand, NassauQiWriter, SaveDirectory, SaveKind},
+    save::{ComplexKind, NassauCommand, NassauQiWriter, SaveDirectory, StepWrite},
     utils::parallel::ParallelGuard,
 };
 
@@ -251,9 +253,11 @@ impl Subalgebra {
         })
     }
 
-    /// Encode the profile of `self` for [`Subalgebra::from_store_profile`].
+    /// Encode the profile of `self` for the save store, which is all
+    /// [`Subalgebra::from_store_profile`] needs to recover it.
     ///
-    /// One byte per p-part entry, then the q-part's little-endian bytes at the exterior shape only.
+    /// This is one byte per p-part entry, followed at the exterior shape by the little-endian
+    /// bytes of the q-part, so that the encoding at the polynomial shape does not depend on it.
     fn to_store_profile(&self) -> Vec<u8> {
         let profile = self.algebra.profile();
         let mut bytes: Vec<u8> = profile.p_part.iter().map(|&entry| entry as u8).collect();
@@ -378,6 +382,74 @@ impl Iterator for SubalgebraIterator {
     }
 }
 
+/// The default of [`Resolution::save_quasi_inverse`]: set by `EXT_NASSAU_SAVE_QI`.
+static SAVE_QI: LazyLock<bool> = LazyLock::new(|| std::env::var_os("EXT_NASSAU_SAVE_QI").is_some());
+
+/// Force `apply_quasi_inverse` to recompute rather than read a saved quasi-inverse, even when one
+/// exists in the store. Used to measure the recompute cost in isolation.
+static RECOMPUTE_QI: LazyLock<bool> =
+    LazyLock::new(|| std::env::var_os("EXT_NASSAU_RECOMPUTE_QI").is_some());
+
+/// Destination of the commands of a quasi-inverse: the save's [`NassauQiWriter`] during resolution,
+/// or an in-memory queue when [`RecomputeReader`] regenerates a quasi-inverse on demand.
+trait QiSink {
+    /// Start the block of `signature`, encoded by [`Subalgebra::signature_to_store`].
+    fn write_signature(&mut self, signature: &[u16]) -> anyhow::Result<()>;
+
+    /// Record that column `col` of the target lifts to `lift`, whose image is `image`.
+    fn write_pivot(&mut self, col: u64, lift: FpSlice, image: FpSlice) -> anyhow::Result<()>;
+}
+
+impl QiSink for NassauQiWriter {
+    /// Forward to [`NassauQiWriter::write_signature`].
+    fn write_signature(&mut self, signature: &[u16]) -> anyhow::Result<()> {
+        Self::write_signature(self, signature)
+    }
+
+    /// Forward to [`NassauQiWriter::write_pivot`].
+    fn write_pivot(&mut self, col: u64, lift: FpSlice, image: FpSlice) -> anyhow::Result<()> {
+        Self::write_pivot(self, col, lift, image)
+    }
+}
+
+impl<W: QiSink + ?Sized> QiSink for &mut W {
+    /// Forward to `W`.
+    fn write_signature(&mut self, signature: &[u16]) -> anyhow::Result<()> {
+        (**self).write_signature(signature)
+    }
+
+    /// Forward to `W`.
+    fn write_pivot(&mut self, col: u64, lift: FpSlice, image: FpSlice) -> anyhow::Result<()> {
+        (**self).write_pivot(col, lift, image)
+    }
+}
+
+/// The in-memory sink yields exactly the [`NassauCommand`]s that [`NassauQiReader`] would parse
+/// back from the store, so the apply loop consumes both through the same code path.
+///
+/// [`NassauQiReader`]: crate::save::NassauQiReader
+impl QiSink for VecDeque<NassauCommand> {
+    /// Queue a [`NassauCommand::Signature`].
+    fn write_signature(&mut self, signature: &[u16]) -> anyhow::Result<()> {
+        self.push_back(NassauCommand::Signature(signature.to_vec()));
+        Ok(())
+    }
+
+    /// Queue a [`NassauCommand::Pivot`], serialising the vectors as the store does.
+    fn write_pivot(&mut self, col: u64, lift: FpSlice, image: FpSlice) -> anyhow::Result<()> {
+        let mut lift_bytes = Vec::new();
+        lift.to_owned().to_bytes(&mut lift_bytes)?;
+        let mut image_bytes = Vec::new();
+        image.to_owned().to_bytes(&mut image_bytes)?;
+        self.push_back(NassauCommand::Pivot {
+            col,
+            lift_bytes,
+            image_bytes,
+        });
+        Ok(())
+    }
+}
+
 /// A resolution of a bounded module over a [`MilnorAlgebra`] using Nassau's algorithm.
 ///
 /// This aims to have an API similar to that of
@@ -403,6 +475,15 @@ pub struct Resolution<M: ZeroModule<Algebra = MilnorAlgebra>> {
     target: Arc<FiniteChainComplex<M>>,
     chain_maps: OnceBiVec<Arc<FreeModuleHomomorphism<M>>>,
     save_dir: SaveDirectory,
+    /// Whether to save quasi-inverses as well as differentials.
+    ///
+    /// They are orders of magnitude larger than the differentials, and `apply_quasi_inverse`
+    /// recomputes a missing one on demand (see `RecomputeReader`), so saving them only trades
+    /// space for the time of that recomputation.
+    pub save_quasi_inverse: bool,
+    /// How many times the quasi-inverse at each bidegree was recomputed, for tests.
+    #[cfg(test)]
+    pub(crate) qi_recomputes: dashmap::DashMap<Bidegree, usize>,
 }
 
 impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
@@ -411,7 +492,8 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     }
 
     pub fn set_name(&mut self, name: String) {
-        // The label never gates loading; the module spec from `bind_module_spec` does.
+        // Record the label in the save store (if any) so that the save is self-describing. Best-effort and purely informational — the module spec written by
+        // `bind_module_spec` is what actually guards loading.
         if !name.is_empty()
             && let Some(store) = self.save_dir.store()
             && let Err(e) = store.set_complex_name(&name)
@@ -436,8 +518,12 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         let target = Arc::new(FiniteChainComplex::ccdz(module));
         if let Some(store) = save_dir.store() {
             let algebra = target.algebra();
-            store.bind_to_algebra(algebra.magic(), algebra.prime().as_u32(), algebra.prefix())?;
-            store.bind_resolver("nassau")?;
+            store.bind_to_algebra(
+                ComplexKind::Nassau,
+                algebra.magic(),
+                algebra.prime().as_u32(),
+                algebra.prefix(),
+            )?;
         }
 
         Ok(Self {
@@ -451,6 +537,9 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             target,
             max_degree,
             save_dir,
+            save_quasi_inverse: *SAVE_QI,
+            #[cfg(test)]
+            qi_recomputes: dashmap::DashMap::new(),
         })
     }
 
@@ -502,8 +591,8 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     }
 
     #[tracing::instrument(skip_all)]
-    fn write_qi(
-        w: &mut Option<NassauQiWriter>,
+    fn write_qi<W: QiSink>(
+        w: &mut Option<W>,
         scratch: &mut FpVector,
         subalgebra: &Subalgebra,
         signature: &MilnorBasisElement,
@@ -521,10 +610,12 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             return Ok(());
         }
 
+        // Emit a signature command if non-zero.
         if signature.q_part != 0 || !signature.p_part.is_empty() {
             w.write_signature(&subalgebra.signature_to_store(signature))?;
         }
 
+        // Emit one pivot command per non-trivial pivot row.
         for (col, &row) in pivots.iter().enumerate() {
             if row < 0 {
                 continue;
@@ -532,7 +623,8 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             let preimage = masked_matrix.row_segment(row as usize, 1, 1);
             scratch.set_scratch_vector_size(preimage.len());
             scratch.as_slice_mut().assign(preimage);
-            // Capture the lift before `scratch` is reused for the image.
+            // The lift slice we want to write is `scratch.as_slice()` here;
+            // we have to capture it before reusing `scratch` for the image.
             let lift_vec = scratch.clone();
 
             scratch.set_scratch_vector_size(full_matrix.columns());
@@ -549,23 +641,19 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         Ok(())
     }
 
-    fn write_differential(
-        &self,
-        b: Bidegree,
-        num_new_gens: usize,
-        target_dim: usize,
-    ) -> anyhow::Result<()> {
+    /// Queue the differentials of the generators added at `b`.
+    fn write_differential(&self, b: Bidegree, num_new_gens: usize) -> anyhow::Result<()> {
         if let Some(store) = self.save_dir.store() {
-            let mut buf = Vec::new();
-            buf.write_u64::<LittleEndian>(num_new_gens as u64)?;
-            buf.write_u64::<LittleEndian>(target_dim as u64)?;
-
-            for n in 0..num_new_gens {
-                self.differential(b.s())
-                    .output(b.t(), n)
-                    .to_bytes(&mut buf)?;
-            }
-            store.write(SaveKind::NassauDifferential, b, &buf)?;
+            let differentials = (0..num_new_gens)
+                .map(|n| self.differential(b.s()).output(b.t(), n).clone())
+                .collect();
+            store.write_step(
+                b,
+                StepWrite {
+                    differentials,
+                    ..Default::default()
+                },
+            )?;
         }
         Ok(())
     }
@@ -611,7 +699,9 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         next.compute_basis(b.t());
         let next_dim = next.dimension_from_gens_below(b.t(), next_bound);
 
-        let mut f = if let Some(store) = self.save_dir.store() {
+        let mut f = if self.save_quasi_inverse
+            && let Some(store) = self.save_dir.store()
+        {
             Some(store.nassau_qi_writer(
                 b - Bidegree::s_t(1, 0),
                 next_dim as u64,
@@ -779,7 +869,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             w.finish()?;
         }
 
-        self.write_differential(b, num_new_gens, target_dim)?;
+        self.write_differential(b, num_new_gens)?;
         Ok(())
     }
 
@@ -861,7 +951,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         differential.set_quasi_inverse(t, None);
 
         if b.s() > 0 {
-            self.write_differential(b, num_new_gens, target_res_dim)?;
+            self.write_differential(b, num_new_gens)?;
         }
         Ok(())
     }
@@ -910,7 +1000,6 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     }
 
     fn step_resolution_with_result(&self, b: Bidegree) -> anyhow::Result<()> {
-        let p = self.prime();
         let set_data = || {
             let d = &self.differentials[b.s()];
             let c = &self.chain_maps[b.s()];
@@ -933,27 +1022,15 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
         // the chain map is zero.
         if b.s() > 0
             && let Some(store) = self.save_dir.store()
-            && let Some(data) = store.read(SaveKind::NassauDifferential, b)?
+            && let Some(step) = store.step(b, false)?
         {
             tracing::info!(%b, "Loading differential");
 
-            let mut f = std::io::Cursor::new(data);
-            let num_new_gens = f.read_u64::<LittleEndian>()? as usize;
-            // This need not be equal to `target_res_dimension`. If we saved a big resolution
-            // and now only want to load up to a small stem, then `target_res_dimension` will
-            // be smaller. If we have previously saved a small resolution up to a stem and now
-            // want to resolve further, it will be bigger.
-            let saved_target_res_dimension = f.read_u64::<LittleEndian>()? as usize;
-
-            self.add_generators(b, num_new_gens);
-
-            let mut d_targets = Vec::with_capacity(num_new_gens);
-
-            for _ in 0..num_new_gens {
-                d_targets.push(FpVector::from_bytes(p, saved_target_res_dimension, &mut f)?);
-            }
-
-            self.differentials[b.s()].add_generators_from_rows(b.t(), d_targets);
+            // The saved vectors have the target dimension of the run that wrote them, which need
+            // not be the current one: a save resolved further than this run reaches is longer,
+            // one resolved less far is shorter.
+            self.add_generators(b, step.differentials.len());
+            self.differentials[b.s()].add_generators_from_rows(b.t(), step.differentials);
             self.chain_maps[b.s()].extend_by_zero(b.t());
 
             set_data();
@@ -1144,39 +1221,62 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> ChainComplex for Resolution<M> {
         for<'a> &'a S: Into<FpSlice<'a>>,
     {
         self.apply_quasi_inverse_fallible(results, b, inputs)
-            .unwrap_or_else(|e| panic!("apply_quasi_inverse failed at {b}: {e:#}"))
+            .unwrap_or_else(|e| panic!("apply_quasi_inverse failed at {b}: {e:#}"));
+        true
     }
 }
 
 impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
     /// The fallible core of [`ChainComplex::apply_quasi_inverse`].
     ///
-    /// `Ok(false)` means there is no quasi-inverse to apply: no save store, or none saved for `b`.
+    /// Reads the quasi-inverse at `b` from the save store when the store holds it, and otherwise
+    /// regenerates it with a [`RecomputeReader`], so a quasi-inverse is always available. The errors
+    /// are those of the save store and `FpVector::update_from_bytes`.
     fn apply_quasi_inverse_fallible<T, S>(
         &self,
         results: &mut [T],
         b: Bidegree,
         inputs: &[S],
-    ) -> anyhow::Result<bool>
+    ) -> anyhow::Result<()>
     where
         for<'a> &'a mut T: Into<FpSliceMut<'a>>,
         for<'a> &'a S: Into<FpSlice<'a>>,
     {
-        let Some(store) = self.save_dir.store() else {
-            return Ok(false);
-        };
-        let Some(reader) = store.nassau_qi_reader(b)? else {
-            return Ok(false);
-        };
-
         let p = self.prime();
-
-        let target_dim = reader.target_dim() as usize;
-        let zero_mask_dim = reader.zero_mask_dim() as usize;
         let source = &self.modules[b.s()];
         let target = &self.modules[b.s() - 1];
         let algebra = target.algebra();
-        let subalgebra = &Subalgebra::from_store_profile(&algebra, reader.subalgebra_profile())?;
+
+        // `RecomputeReader` yields the same kind of command stream as the store, so the loop below
+        // is unchanged either way.
+        let saved = match self.save_dir.store() {
+            Some(store) if !*RECOMPUTE_QI => store.nassau_qi_reader(b)?,
+            _ => None,
+        };
+        type Commands<'r> = Box<dyn Iterator<Item = anyhow::Result<NassauCommand>> + 'r>;
+        let saved_subalgebra;
+        let (target_dim, zero_mask_dim, subalgebra, commands): (_, _, &Subalgebra, Commands<'_>) =
+            match saved {
+                Some(reader) => {
+                    saved_subalgebra =
+                        Subalgebra::from_store_profile(&algebra, reader.subalgebra_profile())?;
+                    (
+                        reader.target_dim() as usize,
+                        reader.zero_mask_dim() as usize,
+                        &saved_subalgebra,
+                        Box::new(reader),
+                    )
+                }
+                None => {
+                    let reader = RecomputeReader::new(self, b);
+                    (
+                        reader.target_dim,
+                        reader.zero_mask_dim,
+                        reader.subalgebra,
+                        Box::new(reader),
+                    )
+                }
+            };
 
         let mut inputs: Vec<FpVector> = inputs.iter().map(|x| x.into().to_owned()).collect();
         let mut mask: Vec<usize> = Vec::with_capacity(zero_mask_dim + 8);
@@ -1232,7 +1332,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             (Vec::new(), AugmentedMatrix::<3>::new(p, 0, [0, 0, 0]))
         };
 
-        for cmd in reader {
+        for cmd in commands {
             match cmd? {
                 NassauCommand::Signature(words) => {
                     let signature = subalgebra.signature_from_store(&words)?;
@@ -1336,7 +1436,132 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
                 target.element_to_string(b.t(), dx.as_slice())
             );
         }
-        Ok(true)
+        Ok(())
+    }
+}
+
+/// A streaming iterator that regenerates the quasi-inverse of `d_{b.s}` at bidegree `b` on the
+/// fly, as the [`NassauCommand`]s that [`Resolution::write_qi`] writes to the store.
+///
+/// This lets [`ChainComplex::apply_quasi_inverse`] consume a recomputed quasi-inverse through the
+/// same code path as a saved one; only the source of commands differs. The quasi-inverse is
+/// re-derived from `differentials[b.s]` alone (plus the module bases and the subalgebra that the
+/// step at `(s + 1, t)` used), never the rest of the resolution.
+///
+/// It advances one signature at a time, holding only that signature's matrices plus the commands
+/// they serialize to, so its peak memory is on the order of what resolving this bidegree
+/// originally required, never the whole quasi-inverse.
+///
+/// A lift is only requested once `differentials[b.s]` is complete at `b.t()`, so the recomputed
+/// quasi-inverse is computed on the full target and never emits a [`NassauCommand::Fix`].
+struct RecomputeReader<'a, M: ZeroModule<Algebra = MilnorAlgebra>> {
+    res: &'a Resolution<M>,
+    b: Bidegree,
+    subalgebra: &'a Subalgebra,
+    algebra: Arc<MilnorAlgebra>,
+    /// Target dimension of the qi (dimension of `F_{s-1}` at `t`).
+    target_dim: usize,
+    /// Dimension of the zero-signature masked source.
+    zero_mask_dim: usize,
+    signatures: std::vec::IntoIter<MilnorBasisElement>,
+    scratch: FpVector,
+    pending: VecDeque<NassauCommand>,
+}
+
+impl<'a, M: ZeroModule<Algebra = MilnorAlgebra>> RecomputeReader<'a, M> {
+    /// Set up the regeneration of the quasi-inverse of `d_{b.s}` at `b`, emitting nothing yet.
+    fn new(res: &'a Resolution<M>, b: Bidegree) -> Self {
+        #[cfg(test)]
+        {
+            *res.qi_recomputes.entry(b).or_default() += 1;
+        }
+        let (s, t) = (b.s(), b.t());
+        // The qi at `b` is the one the step at `(s + 1, t)` writes, so use that step's subalgebra.
+        let subalgebra = res.subalgebra_for(b + Bidegree::s_t(1, 0));
+        // `src` is the source of `d_s` (= F_s), `tgt` its target (= F_{s-1}).
+        let src = &res.modules[s];
+        let tgt = &res.modules[s - 1];
+        src.compute_basis(t);
+        tgt.compute_basis(t);
+        let algebra = tgt.algebra();
+
+        let target_dim = tgt.dimension(t);
+        let zero_mask_dim = subalgebra
+            .signature_mask(&algebra, src, t, &zero_signature(), None)
+            .count();
+
+        // Zero signature first, then the rest, matching the write order.
+        let signatures: Vec<MilnorBasisElement> = std::iter::once(zero_signature())
+            .chain(subalgebra.signatures(t))
+            .collect();
+
+        Self {
+            res,
+            b,
+            subalgebra,
+            algebra,
+            target_dim,
+            zero_mask_dim,
+            signatures: signatures.into_iter(),
+            scratch: FpVector::new(res.prime(), 0),
+            pending: VecDeque::new(),
+        }
+    }
+
+    /// Row-reduce `d_s` restricted to `signature` and queue the resulting commands, as `write_qi`
+    /// does during resolution. Queues nothing if the block has no pivots.
+    fn write_signature(&mut self, signature: &MilnorBasisElement) -> anyhow::Result<()> {
+        let (s, t) = (self.b.s(), self.b.t());
+        let p = self.res.prime();
+
+        let src_mask: Vec<usize> = self
+            .subalgebra
+            .signature_mask(&self.algebra, &self.res.modules[s], t, signature, None)
+            .collect();
+        let tgt_mask: Vec<usize> = self
+            .subalgebra
+            .signature_mask(&self.algebra, &self.res.modules[s - 1], t, signature, None)
+            .collect();
+
+        let full_matrix = {
+            let _guard = ParallelGuard::new();
+            self.res.differentials[s].get_partial_matrix(t, &src_mask)
+        };
+        let mut masked_matrix =
+            AugmentedMatrix::new(p, src_mask.len(), [tgt_mask.len(), src_mask.len()]);
+        masked_matrix
+            .segment(0, 0)
+            .add_masked(&full_matrix, &tgt_mask);
+        masked_matrix.segment(1, 1).add_identity();
+        masked_matrix.row_reduce();
+
+        Resolution::<M>::write_qi(
+            &mut Some(&mut self.pending),
+            &mut self.scratch,
+            self.subalgebra,
+            signature,
+            &tgt_mask,
+            &full_matrix,
+            &masked_matrix,
+        )
+    }
+}
+
+impl<M: ZeroModule<Algebra = MilnorAlgebra>> Iterator for RecomputeReader<'_, M> {
+    type Item = anyhow::Result<NassauCommand>;
+
+    /// Hand out the next command of the quasi-inverse, regenerating the next signature's block
+    /// whenever the queue runs dry. Returns `None` once every signature has been processed.
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(cmd) = self.pending.pop_front() {
+                return Some(Ok(cmd));
+            }
+            let signature = self.signatures.next()?;
+            if let Err(e) = self.write_signature(&signature) {
+                return Some(Err(e));
+            }
+        }
     }
 }
 
