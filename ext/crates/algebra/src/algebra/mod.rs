@@ -9,6 +9,8 @@ pub use algebra_trait::{Algebra, GeneratedAlgebra, MuAlgebra, UnstableAlgebra};
 
 mod bialgebra_trait;
 pub use bialgebra_trait::Bialgebra;
+mod hopf;
+pub use hopf::{Antipode, CoproductTerm, FullCoproduct};
 
 pub mod combinatorics;
 
