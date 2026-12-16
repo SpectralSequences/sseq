@@ -12,14 +12,14 @@ impl<F: Field> FqVector<F> {
     pub fn new(fq: F, len: usize) -> Self {
         let number_of_limbs = fq.number(len);
 
-        Self::from_raw_parts(fq, len, vec![0; number_of_limbs])
+        Self::_new(fq, vec![0; number_of_limbs], 0, len)
     }
 
     pub fn new_with_capacity(fq: F, len: usize, capacity: usize) -> Self {
         let mut limbs = Vec::with_capacity(fq.number(capacity));
         limbs.resize(fq.number(len), 0);
 
-        Self::from_raw_parts(fq, len, limbs)
+        Self::_new(fq, limbs, 0, len)
     }
 
     pub fn from_slice(fq: F, slice: &[FieldElement<F>]) -> Self {
@@ -36,8 +36,11 @@ impl<F: Field> FqVector<F> {
         Ok(v)
     }
 
+    /// Overwrites the limbs with ones read from `data`, clearing any bits outside the entries.
     pub fn update_from_bytes(&mut self, data: &mut impl io::Read) -> io::Result<()> {
-        crate::limb::from_bytes(self.limbs_mut(), data)
+        crate::limb::from_bytes(self.limbs_mut(), data)?;
+        self.clear_padding();
+        Ok(())
     }
 
     pub fn to_bytes(&self, buffer: &mut impl io::Write) -> io::Result<()> {
