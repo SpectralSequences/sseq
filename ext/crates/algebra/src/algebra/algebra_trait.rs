@@ -10,8 +10,8 @@ use crate::element::{AlgebraBasisElement, AlgebraElement};
 ///
 /// Each degree is finite dimensional, and equipped with a distinguished ordered basis. Basis
 /// elements are [`AlgebraBasisElement`]s, a signed degree with an unsigned index, while a general
-/// element of a given degree is an [`AlgebraElement`](crate::element::AlgebraElement), an
-/// [`FpVector`] given in terms of that degree's basis, or an [`AlgebraElement<'_>`] borrowing one.
+/// element of a given degree is an [`AlgebraElement`]: coordinates in that degree's basis, an
+/// [`FpVector`] it owns or a slice it borrows.
 ///
 /// These algebras are frequently infinite-dimensional, so we must construct the representation
 /// lazily. The function [`Algebra::compute_basis()`] will request that book-keeping information
