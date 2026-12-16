@@ -534,8 +534,64 @@ mod equality_tests {
         }
     }
 
+    /// An owned copy of a slice equals, and hashes like, the vector built from the same entries,
+    /// from every offset. At p = 3, 21 entries of 3 bits leave bit 63 unused, and shifting a
+    /// slice down used to carry an entry's bit into it.
+    #[cfg(feature = "odd-primes")]
+    #[test]
+    fn to_owned_has_clean_padding() {
+        let h = RandomState::new();
+        for p in [3, 5, 7] {
+            let p = ValidPrime::new(p);
+            let entries: Vec<u32> = (0..300_u32)
+                .map(|i| (i.wrapping_mul(2654435761) >> 7) % p.as_u32())
+                .collect();
+            let v = FpVector::from_slice(p, &entries);
+            for start in 0..45 {
+                for len in [1, 20, 21, 22, 63, 64, 100, 200] {
+                    let owned = v.slice(start, start + len).to_owned();
+                    let clean = FpVector::from_slice(p, &entries[start..start + len]);
+                    assert_eq!(owned, clean, "p={p} start={start} len={len}");
+                    assert_eq!(h.hash_one(&owned), h.hash_one(&clean));
+                }
+            }
+        }
+    }
+
+    /// Limbs read from bytes lose any bits outside the entries, so the vector equals, and hashes
+    /// like, the one built from its entries.
+    #[test]
+    fn from_bytes_clears_padding() {
+        let primes: &[u32] = if cfg!(feature = "odd-primes") {
+            &[2, 3, 5, 7]
+        } else {
+            &[2]
+        };
+        let h = RandomState::new();
+        for &p in primes {
+            let p = ValidPrime::new(p);
+            // 61 entries leave the last limb short at every prime here, so bit 62 is padding.
+            let entries: Vec<u32> = (0..61_u32).map(|i| (i * 7 + 3) % p.as_u32()).collect();
+            let clean = FpVector::from_slice(p, &entries);
+            let mut bytes = Vec::new();
+            clean.to_bytes(&mut bytes).unwrap();
+            // At odd primes the top bit of every limb is unused; at p = 2 every bit is an entry.
+            if p != 2 {
+                for chunk in bytes.chunks_mut(8) {
+                    chunk[7] |= 0x80;
+                }
+            }
+            let last = bytes.len() - 1;
+            bytes[last] |= 0x40;
+            let read = FpVector::from_bytes(p, entries.len(), &mut &bytes[..]).unwrap();
+            assert_eq!(read, clean, "p={p}");
+            assert_eq!(h.hash_one(&read), h.hash_one(&clean));
+        }
+    }
+
     /// Iterators over a slice borrow the vector, not the slice value, so they can be returned
     /// from where the slice was made.
+    #[cfg(feature = "odd-primes")]
     #[test]
     fn slice_iterators_outlive_the_slice() {
         fn nonzero(v: &FpVector) -> impl Iterator<Item = (usize, u32)> + '_ {
