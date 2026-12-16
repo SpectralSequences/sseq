@@ -101,7 +101,7 @@ pub type FpVector = FpVectorBase<Vec<Limb>>;
 pub type FpSlice<'a> = FpVectorBase<&'a [Limb]>;
 pub type FpSliceMut<'a> = FpVectorBase<&'a mut [Limb]>;
 /// A vector that is either owned or borrowed, copied only when written to, as with
-/// [`Cow`](std::borrow::Cow).
+/// [`Cow`].
 pub type FpCow<'a> = FpVectorBase<Cow<'a, [Limb]>>;
 
 dispatch_struct! {
