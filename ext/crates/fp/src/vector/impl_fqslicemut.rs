@@ -340,7 +340,7 @@ impl<F: Field> FqSliceMut<'_, F> {
 
             fn mask_last_limb_a<F: Field>(&self, other: FqSlice<'_, F>, i: usize) -> Limb {
                 let source_limb_masked = other.limbs()[i] & self.max_mask;
-                source_limb_masked << self.offset_shift
+                (source_limb_masked << (self.offset_shift + self.zero_bits)) >> self.zero_bits
             }
 
             fn mask_last_limb_b<F: Field>(&self, other: FqSlice<'_, F>, i: usize) -> Limb {

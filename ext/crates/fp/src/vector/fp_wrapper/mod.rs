@@ -558,6 +558,50 @@ mod equality_tests {
         }
     }
 
+    /// A read that fails partway still leaves zero padding in the limbs it filled.
+    #[cfg(feature = "odd-primes")]
+    #[test]
+    fn failed_read_clears_padding() {
+        let p = ValidPrime::new(3);
+        let mut v = FpVector::new(p, 43);
+        let bytes = (1_u64 << 63).to_le_bytes();
+        assert!(v.update_from_bytes(&mut &bytes[..]).is_err());
+        let zero = FpVector::new(p, 43);
+        assert_eq!(v, zero);
+        let h = RandomState::new();
+        assert_eq!(h.hash_one(&v), h.hash_one(&zero));
+    }
+
+    /// Adding a slice into a target at a different offset, shifting either way, leaves zero
+    /// padding: the target equals, and hashes like, the vector built from its entries.
+    #[cfg(feature = "odd-primes")]
+    #[test]
+    fn offset_add_has_clean_padding() {
+        let h = RandomState::new();
+        for p in [3, 5, 7] {
+            let p = ValidPrime::new(p);
+            let entries: Vec<u32> = (0..250_u32)
+                .map(|i| (i.wrapping_mul(2654435761) >> 7) % p.as_u32())
+                .collect();
+            let v = FpVector::from_slice(p, &entries);
+            for src in 0..25 {
+                for dst in 0..25 {
+                    for len in [1, 20, 21, 22, 42, 63, 100, 200] {
+                        let mut target = FpVector::new(p, dst + len);
+                        target
+                            .slice_mut(dst, dst + len)
+                            .add(v.slice(src, src + len), 1);
+                        let mut expected = vec![0; dst];
+                        expected.extend_from_slice(&entries[src..src + len]);
+                        let clean = FpVector::from_slice(p, &expected);
+                        assert_eq!(target, clean, "p={p} src={src} dst={dst} len={len}");
+                        assert_eq!(h.hash_one(&target), h.hash_one(&clean));
+                    }
+                }
+            }
+        }
+    }
+
     /// Limbs read from bytes lose any bits outside the entries, so the vector equals, and hashes
     /// like, the one built from its entries.
     #[test]
