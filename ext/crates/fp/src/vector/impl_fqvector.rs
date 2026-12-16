@@ -2,14 +2,10 @@ use std::io;
 
 use itertools::Itertools;
 
-use super::{
-    inner::{FqSlice, FqSliceMut, FqVector},
-    iter::{FqVectorIterator, FqVectorNonZeroIterator},
-};
+use super::inner::FqVector;
 use crate::{
     field::{Field, element::FieldElement},
     limb::Limb,
-    prime::{Prime, ValidPrime},
 };
 
 impl<F: Field> FqVector<F> {
@@ -51,81 +47,6 @@ impl<F: Field> FqVector<F> {
         crate::limb::to_bytes(&self.limbs()[..num_limbs], buffer)
     }
 
-    pub const fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn prime(&self) -> ValidPrime {
-        self.fq().characteristic().to_dyn()
-    }
-
-    #[must_use]
-    pub fn slice(&self, start: usize, end: usize) -> FqSlice<'_, F> {
-        assert!(start <= end && end <= self.len());
-        FqSlice::new(self.fq(), self.limbs(), start, end)
-    }
-
-    #[must_use]
-    pub fn slice_mut(&mut self, start: usize, end: usize) -> FqSliceMut<'_, F> {
-        assert!(start <= end && end <= self.len());
-        FqSliceMut::new(self.fq(), self.limbs_mut(), start, end)
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn as_slice(&self) -> FqSlice<'_, F> {
-        self.into()
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn as_slice_mut(&mut self) -> FqSliceMut<'_, F> {
-        self.into()
-    }
-
-    pub fn add_basis_element(&mut self, index: usize, value: FieldElement<F>) {
-        assert_eq!(self.fq(), value.field());
-        self.as_slice_mut().add_basis_element(index, value);
-    }
-
-    pub fn entry(&self, index: usize) -> FieldElement<F> {
-        self.as_slice().entry(index)
-    }
-
-    pub fn set_entry(&mut self, index: usize, value: FieldElement<F>) {
-        assert_eq!(self.fq(), value.field());
-        self.as_slice_mut().set_entry(index, value);
-    }
-
-    pub fn iter(&self) -> FqVectorIterator<'_, F> {
-        self.as_slice().iter()
-    }
-
-    pub fn iter_nonzero(&self) -> FqVectorNonZeroIterator<'_, F> {
-        self.as_slice().iter_nonzero()
-    }
-
-    pub fn set_to_zero(&mut self) {
-        // This is sound because `fq.encode(fq.zero())` is always zero.
-        for limb in self.limbs_mut() {
-            *limb = 0;
-        }
-    }
-
-    pub fn scale(&mut self, c: FieldElement<F>) {
-        assert_eq!(self.fq(), c.field());
-        let fq = self.fq();
-
-        if c == fq.zero() {
-            self.set_to_zero();
-        }
-        if fq.q() != 2 {
-            for limb in self.limbs_mut() {
-                *limb = fq.reduce(fq.fma_limb(0, *limb, c.clone()));
-            }
-        }
-    }
-
     /// Add `other` to `self` on the assumption that the first `offset` entries of `other` are
     /// empty.
     pub fn add_offset(&mut self, other: &Self, c: FieldElement<F>, offset: usize) {
@@ -134,24 +55,21 @@ impl<F: Field> FqVector<F> {
         assert_eq!(self.len(), other.len());
 
         let fq = self.fq();
-        let min_limb = offset / fq.entries_per_limb();
+        // The first limb of the group containing `offset`. Since `other`'s entries below
+        // `offset` are zero, starting at the group boundary and adding whole groups is safe.
+        let min_limb = fq.group_of(offset) * fq.limbs_per_group();
 
         if fq.q() == 2 {
             if c != fq.zero() {
                 crate::simd::add_simd(self.limbs_mut(), other.limbs(), min_limb);
             }
         } else {
-            for (left, right) in self
-                .limbs_mut()
-                .iter_mut()
-                .zip_eq(other.limbs())
-                .skip(min_limb)
-            {
-                *left = fq.fma_limb(*left, *right, c.clone());
-            }
-            for limb in self.limbs_mut()[min_limb..].iter_mut() {
-                *limb = fq.reduce(*limb);
-            }
+            let end = self.limbs().len();
+            fq.add_groups(
+                &mut self.limbs_mut()[min_limb..end],
+                &other.limbs()[min_limb..end],
+                c,
+            );
         }
     }
 
@@ -174,10 +92,6 @@ impl<F: Field> FqVector<F> {
         for limb in self.limbs_mut()[other.limbs().len()..].iter_mut() {
             *limb = 0;
         }
-    }
-
-    pub fn is_zero(&self) -> bool {
-        self.limbs().iter().all(|&x| x == 0)
     }
 
     /// This function ensures the length of the vector is at least `len`. See also
@@ -207,6 +121,20 @@ impl<F: Field> FqVector<F> {
         assert_eq!(self.len(), slice.len());
 
         let fq = self.fq();
+        if fq.is_bitsliced() {
+            // The bit-sliced layout interleaves an entry's bits across planes, so we cannot
+            // `pack` contiguous chunks; scatter each entry into its group.
+            let num_limbs = fq.number(self.len());
+            {
+                let v = self.vec_mut();
+                v.clear();
+                v.resize(num_limbs, 0);
+            }
+            for (i, x) in slice.iter().enumerate() {
+                self.set_entry(i, x.clone());
+            }
+            return;
+        }
         self.vec_mut().clear();
         self.vec_mut().extend(
             slice
@@ -237,6 +165,14 @@ impl<F: Field> FqVector<F> {
     pub fn add_truncate(&mut self, other: &Self, c: FieldElement<F>) -> Option<()> {
         assert_eq!(self.fq(), other.fq());
         let fq = self.fq();
+        if fq.is_bitsliced() {
+            // `truncate` guards against an entry's packed sum carrying into the next entry's
+            // bits. The bit-sliced layout reduces each lane independently (every plane is a
+            // separate limb), so no such carry can occur and the addition never fails. The
+            // packed `fma_limb`/`truncate` loop below would instead corrupt the bit-planes.
+            self.add(other, c);
+            return Some(());
+        }
         for (left, right) in self.limbs_mut().iter_mut().zip_eq(other.limbs()) {
             *left = fq.fma_limb(*left, *right, c.clone());
             *left = fq.truncate(*left)?;
@@ -297,6 +233,9 @@ impl<F: Field> FqVector<F> {
 
     /// Find the index and value of the first non-zero entry of the vector. `None` if the vector is zero.
     pub fn first_nonzero(&self) -> Option<(usize, FieldElement<F>)> {
+        if self.fq().is_bitsliced() {
+            return self.as_slice().first_nonzero();
+        }
         let entries_per_limb = self.fq().entries_per_limb();
         let bit_length = self.fq().bit_length();
         let bitmask = self.fq().bitmask();
@@ -340,12 +279,6 @@ impl<T: AsRef<[FieldElement<F>]>, F: Field> From<(F, T)> for FqVector<F> {
 impl<F: Field> From<&FqVector<F>> for Vec<FieldElement<F>> {
     fn from(vec: &FqVector<F>) -> Self {
         vec.iter().collect()
-    }
-}
-
-impl<F: Field> std::fmt::Display for FqVector<F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        self.as_slice().fmt(f)
     }
 }
 

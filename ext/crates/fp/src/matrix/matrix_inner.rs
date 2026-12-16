@@ -321,8 +321,26 @@ impl Matrix {
             return Self::new(p, 0, 0);
         }
         let columns = input[0].len();
+        assert!(
+            input.iter().all(|row| row.len() == columns),
+            "all rows must have the same length"
+        );
         let stride = fp.number(columns);
         let physical_rows = get_physical_rows(p, rows);
+
+        if fp.is_bitsliced() {
+            // The bit-sliced layout interleaves an entry's bits across planes, so build each
+            // row through the (dispatching) row slice rather than by packing contiguous chunks.
+            let mut matrix = Self::new(p, rows, columns);
+            for (i, row) in input.iter().enumerate() {
+                let mut target = matrix.row_mut(i);
+                for (j, &x) in row.iter().enumerate() {
+                    target.set_entry(j, x);
+                }
+            }
+            return matrix;
+        }
+
         let mut data = AVec::with_capacity(0, physical_rows * stride);
         for row in input {
             for chunk in row.chunks(fp.entries_per_limb()) {
@@ -351,6 +369,14 @@ impl Matrix {
     /// assert_eq!(Matrix::from_vec(TWO, &matrix_vec).to_vec(), matrix_vec);
     /// ```
     pub fn to_vec(&self) -> Vec<Vec<u32>> {
+        if self.fp.is_bitsliced() {
+            return (0..self.rows())
+                .map(|i| {
+                    let row = self.row(i);
+                    (0..self.columns()).map(|j| row.entry(j)).collect()
+                })
+                .collect();
+        }
         self.data
             .iter()
             .chunks(self.stride)
@@ -430,12 +456,12 @@ impl Matrix {
 
     pub fn row(&self, row: usize) -> FpSlice<'_> {
         let limb_range = row_to_limb_range(row, self.stride);
-        FpSlice::new(self.prime(), &self.data[limb_range], 0, self.columns)
+        FpSlice::_new(self.prime(), &self.data[limb_range], 0, self.columns)
     }
 
     pub fn row_mut(&mut self, row: usize) -> FpSliceMut<'_> {
         let limb_range = row_to_limb_range(row, self.stride);
-        FpSliceMut::new(self.prime(), &mut self.data[limb_range], 0, self.columns)
+        FpSliceMut::_new(self.prime(), &mut self.data[limb_range], 0, self.columns)
     }
 }
 
@@ -456,7 +482,7 @@ impl Matrix {
                 .data
                 .chunks_mut(self.stride)
                 .take(logical_rows) // Only iterate over logical rows
-                .map(move |row| FpSliceMut::new(p, row, 0, columns));
+                .map(move |row| FpSliceMut::_new(p, row, 0, columns));
             Either::Right(rows)
         }
     }
@@ -475,7 +501,7 @@ impl Matrix {
                 .data
                 .maybe_par_chunks_mut(self.stride)
                 .take(logical_rows) // Only iterate over logical rows
-                .map(move |row| FpSliceMut::new(p, row, 0, columns));
+                .map(move |row| FpSliceMut::_new(p, row, 0, columns));
             Either::Right(rows)
         }
     }
@@ -542,8 +568,15 @@ impl Matrix {
         if coef == 0 {
             return;
         }
-        let (mut target, source) = unsafe { self.split_borrow(target, source) };
-        target.add_offset(source.as_slice(), prime - coef, pivot_column);
+        // The source is zero before the pivot column, and the lanes past the last column are
+        // padding of these rows' own limbs. So adding from the start of the pivot's group to the
+        // end of the padded row gives the same entries, and those aligned slices take the
+        // whole-group kernel with no lane masks.
+        let epg = Fp::new(prime).entries_per_group();
+        let padded = self.columns.div_ceil(epg) * epg;
+        let (mut target, source) = unsafe { self.split_borrow_until(target, source, padded) };
+        debug_assert!((0..pivot_column).all(|i| source.as_slice().entry(i) == 0));
+        target.add_offset(source.as_slice(), prime - coef, pivot_column / epg * epg);
     }
 
     /// A version of [`Matrix::row_op`] without the zero assumption.
@@ -575,12 +608,29 @@ impl Matrix {
         i: usize,
         j: usize,
     ) -> (FpSliceMut<'_>, FpSliceMut<'_>) {
+        let columns = self.columns;
+        unsafe { self.split_borrow_until(i, j, columns) }
+    }
+
+    /// [`Self::split_borrow`], with the rows' slices ending at `end`, which may run past the
+    /// last column into the padding of the rows' limbs.
+    ///
+    /// # Safety
+    /// `i` and `j` must be distinct and less than `vectors.len()`, and `end` must fit in a row's
+    /// limbs.
+    unsafe fn split_borrow_until(
+        &mut self,
+        i: usize,
+        j: usize,
+        end: usize,
+    ) -> (FpSliceMut<'_>, FpSliceMut<'_>) {
+        debug_assert!(self.fp.number(end) <= self.stride);
         let ptr = self.data.as_mut_ptr();
         let row1 = unsafe { std::slice::from_raw_parts_mut(ptr.add(i * self.stride), self.stride) };
         let row2 = unsafe { std::slice::from_raw_parts_mut(ptr.add(j * self.stride), self.stride) };
         (
-            FpSliceMut::new(self.prime(), row1, 0, self.columns),
-            FpSliceMut::new(self.prime(), row2, 0, self.columns),
+            FpSliceMut::_new(self.prime(), row1, 0, end),
+            FpSliceMut::_new(self.prime(), row2, 0, end),
         )
     }
 
@@ -1333,7 +1383,7 @@ impl<const N: usize> AugmentedMatrix<N> {
         let start_idx = self.start[start];
         let end_idx = self.end[end];
         let limb_range = row_to_limb_range(i, self.stride);
-        FpSliceMut::new(self.prime(), &mut self.data[limb_range], start_idx, end_idx)
+        FpSliceMut::_new(self.prime(), &mut self.data[limb_range], start_idx, end_idx)
     }
 
     pub fn row_segment(&self, i: usize, start: usize, end: usize) -> FpSlice<'_> {
@@ -1484,7 +1534,7 @@ impl<'a> MatrixSliceMut<'a> {
         let end = self.col_end;
         (0..self.rows).map(move |row_idx| {
             let limb_range = row_to_limb_range(row_idx, self.stride);
-            FpSlice::new(self.prime(), &self.data[limb_range], start, end)
+            FpSlice::_new(self.prime(), &self.data[limb_range], start, end)
         })
     }
 
@@ -1499,7 +1549,7 @@ impl<'a> MatrixSliceMut<'a> {
             let rows = self
                 .data
                 .chunks_mut(self.stride)
-                .map(move |row| FpSliceMut::new(p, row, start, end));
+                .map(move |row| FpSliceMut::_new(p, row, start, end));
             Either::Right(rows)
         }
     }
@@ -1517,14 +1567,14 @@ impl<'a> MatrixSliceMut<'a> {
             let rows = self
                 .data
                 .maybe_par_chunks_mut(self.stride)
-                .map(move |row| FpSliceMut::new(p, row, start, end));
+                .map(move |row| FpSliceMut::_new(p, row, start, end));
             Either::Right(rows)
         }
     }
 
     pub fn row(&mut self, row: usize) -> FpSlice<'_> {
         let limb_range = row_to_limb_range(row, self.stride);
-        FpSlice::new(
+        FpSlice::_new(
             self.prime(),
             &self.data[limb_range],
             self.col_start,
@@ -1534,7 +1584,7 @@ impl<'a> MatrixSliceMut<'a> {
 
     pub fn row_mut(&mut self, row: usize) -> FpSliceMut<'_> {
         let limb_range = row_to_limb_range(row, self.stride);
-        FpSliceMut::new(
+        FpSliceMut::_new(
             self.prime(),
             &mut self.data[limb_range],
             self.col_start,
