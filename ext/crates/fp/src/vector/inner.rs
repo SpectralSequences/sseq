@@ -480,22 +480,70 @@ impl<'de, F: Field + Deserialize<'de>> Deserialize<'de> for FqVector<F> {
                 raw.len,
             )));
         }
-        Ok(Self::from_raw_parts(raw.fq, raw.len, raw.limbs))
+        let mut v = Self::_new(raw.fq, raw.limbs, 0, raw.len);
+        v.validate().map_err(D::Error::custom)?;
+        Ok(v)
     }
 }
 
 // Accessors
 
 impl<F: Field> FqVector<F> {
-    /// The vector of `len` entries packed in `limbs`, which must be exactly the limbs needed.
-    /// Bits outside the entries are cleared, so the vector has the zero padding that equality
-    /// and hashing assume.
+    /// The vector of `len` entries packed in `limbs`, which must be exactly the limbs needed,
+    /// hold only encodings of field elements, and be zero outside the entries. These are trusted
+    /// and only checked in debug builds; input from outside goes through
+    /// [`from_bytes`](Self::from_bytes) or deserialization, which check it.
     pub fn from_raw_parts(fq: F, len: usize, limbs: Vec<Limb>) -> Self {
         debug_assert_eq!(limbs.len(), fq.number(len));
 
-        let mut v = Self::_new(fq, limbs, 0, len);
-        v.clear_padding();
+        let v = Self::_new(fq, limbs, 0, len);
+        debug_assert!(v.padding_is_clear(), "nonzero padding in from_raw_parts");
+        debug_assert_eq!(
+            v.first_unreduced(),
+            None,
+            "unreduced entry in from_raw_parts"
+        );
         v
+    }
+
+    /// The bits of entry `index` as stored, before decoding.
+    fn raw_entry(&self, index: usize) -> Limb {
+        let fq = self.fq();
+        let pair = fq.limb_bit_index_pair(index);
+        (self.limbs[pair.limb] >> pair.bit_index) & fq.bitmask()
+    }
+
+    /// The first entry whose bits do not encode a field element, with those bits.
+    pub(super) fn first_unreduced(&self) -> Option<(usize, Limb)> {
+        if self.fq().bit_length() == 1 {
+            // Over F_2 both values of a bit are field elements.
+            return None;
+        }
+        (0..self.len())
+            .map(|i| (i, self.raw_entry(i)))
+            .find(|&(_, raw)| !self.fq().is_reduced_entry(raw))
+    }
+
+    /// Clears the bits outside the entries, then checks that every entry encodes a field element.
+    /// For limbs read from outside; the error names the first entry that does not.
+    pub(super) fn validate(&mut self) -> Result<(), String> {
+        self.clear_padding();
+        match self.first_unreduced() {
+            None => Ok(()),
+            Some((i, raw)) => Err(format!(
+                "entry {i} of a vector of length {} over F_{} is stored as {raw}, which does not \
+                 encode a field element",
+                self.len(),
+                self.fq().q(),
+            )),
+        }
+    }
+
+    /// Whether every bit outside the entries is zero.
+    fn padding_is_clear(&self) -> bool {
+        let mut clean = self.clone();
+        clean.clear_padding();
+        clean.limbs == self.limbs
     }
 
     /// Clears the bits outside the entries: the unused top bits of every limb, and the bits past
