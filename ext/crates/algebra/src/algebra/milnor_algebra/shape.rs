@@ -1,7 +1,10 @@
 use fp::prime::{Prime, ValidPrime, factor_pk, iter::BitflagIterator};
 
 use super::{MilnorAlgebraInner, MilnorBasisElement, PPart, PPartEntry};
-use crate::algebra::{Algebra, combinatorics};
+use crate::{
+    algebra::{Algebra, combinatorics},
+    element::AlgebraBasisElement,
+};
 
 mod private {
     /// Seals [`MilnorShape`](super::MilnorShape) so that `q` and the presence of an exterior
@@ -26,12 +29,12 @@ pub trait MilnorShape: private::Sealed + Sized + Send + Sync + 'static {
     /// Fill in the algebra's basis table up to `max_degree`.
     fn generate_basis(algebra: &MilnorAlgebraInner<Self>, max_degree: i32);
 
-    /// The indices in `degree` of the algebra generators, as required by
+    /// The algebra generators in `degree`, as required by
     /// [`GeneratedAlgebra`](crate::algebra::GeneratedAlgebra).
-    fn generators(algebra: &MilnorAlgebraInner<Self>, degree: i32) -> Vec<usize>;
+    fn generators(algebra: &MilnorAlgebraInner<Self>, degree: i32) -> Vec<AlgebraBasisElement>;
 
-    /// The name of the generator at `(degree, idx)`.
-    fn generator_to_string(algebra: &MilnorAlgebraInner<Self>, degree: i32, idx: usize) -> String;
+    /// The name of the generator `b`.
+    fn generator_to_string(algebra: &MilnorAlgebraInner<Self>, b: AlgebraBasisElement) -> String;
 
     /// The elements that induce the filtration one products.
     fn filtration_one_products(
@@ -69,16 +72,16 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
                 .sum::<i32>();
     }
 
-    /// The index of the polynomial generator in `degree`, if there is one.
+    /// The polynomial generator in `degree`, if there is one.
     ///
     /// The generators are $P(0, \ldots, 0, p^k)$ with the entry in slot `j - 1`, of degree
     /// `q * XI_DEGREES[j - 1] * p^k`. The degree is divided by `q` before factoring out `p`, which
     /// leaves `XI_DEGREES[j - 1]` as the cofactor; factoring the undivided degree over-counts `k`
     /// when `p` divides `q`, as for [`Exterior`] at `p = 2`.
-    fn polynomial_generator(&self, degree: i32) -> Vec<usize> {
+    fn polynomial_generator(&self, t: i32) -> Vec<AlgebraBasisElement> {
         let p = self.prime();
         let q = self.q() as u32;
-        let degree = degree as u32;
+        let degree = t as u32;
 
         if !degree.is_multiple_of(q) {
             return vec![];
@@ -90,11 +93,12 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
             if cofactor != 1 || k >= self.profile.get_p_part(0) {
                 return vec![];
             }
-            return vec![self.basis_element_to_index(&MilnorBasisElement {
-                degree: degree as i32,
+            let idx = self.basis_element_to_index(&MilnorBasisElement {
+                degree: t,
                 q_part: 0,
                 p_part: PPart::from_iter([p.pow(k)]),
-            })];
+            });
+            return vec![AlgebraBasisElement::new(t, idx)];
         }
 
         let Some(j) = combinatorics::xi_degrees(p)
@@ -109,16 +113,18 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         }
         let mut p_part = PPart::zero();
         p_part.set(j - 1, p.pow(k));
-        vec![self.basis_element_to_index(&MilnorBasisElement {
-            degree: degree as i32,
+        let idx = self.basis_element_to_index(&MilnorBasisElement {
+            degree: t,
             q_part: 0,
             p_part,
-        })]
+        });
+        vec![AlgebraBasisElement::new(t, idx)]
     }
 
-    /// The name of the polynomial generator at `(degree, idx)`, given the name of $P(n)$.
-    fn polynomial_generator_to_string(&self, degree: i32, idx: usize, single: &str) -> String {
-        let elt = self.basis_element_from_index(degree, idx);
+    /// The name of the polynomial generator `b`, given the name of $P(n)$.
+    fn polynomial_generator_to_string(&self, b: AlgebraBasisElement, single: &str) -> String {
+        let degree = b.degree();
+        let elt = self.basis_element_from_index(b);
         let len = elt.p_part.len();
         if len == 1 {
             format!("{single}{}", degree / self.q())
@@ -146,14 +152,14 @@ impl MilnorShape for NoExterior {
     }
 
     /// Every generator is polynomial.
-    fn generators(algebra: &MilnorAlgebraInner<Self>, degree: i32) -> Vec<usize> {
+    fn generators(algebra: &MilnorAlgebraInner<Self>, degree: i32) -> Vec<AlgebraBasisElement> {
         algebra.polynomial_generator(degree)
     }
 
     /// $P(n)$ is written $Sq^n$ at the prime 2, and $P^n$ at odd primes as in the full algebra.
-    fn generator_to_string(algebra: &MilnorAlgebraInner<Self>, degree: i32, idx: usize) -> String {
+    fn generator_to_string(algebra: &MilnorAlgebraInner<Self>, b: AlgebraBasisElement) -> String {
         let single = if algebra.prime() == 2 { "Sq" } else { "P" };
-        algebra.polynomial_generator_to_string(degree, idx, single)
+        algebra.polynomial_generator_to_string(b, single)
     }
 
     /// The $h_i$, dual to $\xi_1^{p^i}$, as far as the profile allows.
@@ -200,7 +206,7 @@ impl MilnorShape for Exterior {
     }
 
     /// The $Q_k$ in odd degrees, the polynomial generators in even ones.
-    fn generators(algebra: &MilnorAlgebraInner<Self>, degree: i32) -> Vec<usize> {
+    fn generators(algebra: &MilnorAlgebraInner<Self>, degree: i32) -> Vec<AlgebraBasisElement> {
         // The polynomial part sits in degrees divisible by `q`, which is even, so an odd degree
         // can only hold a $Q_k$.
         if degree % 2 == 1 {
@@ -219,26 +225,27 @@ impl MilnorShape for Exterior {
             if algebra.profile.q_part & q_part == 0 {
                 return vec![];
             }
-            return vec![algebra.basis_element_to_index(&MilnorBasisElement {
+            let idx = algebra.basis_element_to_index(&MilnorBasisElement {
                 degree,
                 q_part,
                 p_part: PPart::zero(),
-            })];
+            });
+            return vec![AlgebraBasisElement::new(degree, idx)];
         }
         algebra.polynomial_generator(degree)
     }
 
     /// $Q_0$ is written `b`, the other exterior generators by their own `Display`, and the
     /// polynomial ones $P^n$.
-    fn generator_to_string(algebra: &MilnorAlgebraInner<Self>, degree: i32, idx: usize) -> String {
-        if degree == 1 {
+    fn generator_to_string(algebra: &MilnorAlgebraInner<Self>, b: AlgebraBasisElement) -> String {
+        if b.degree() == 1 {
             return "b".to_string();
         }
-        let elt = algebra.basis_element_from_index(degree, idx);
+        let elt = algebra.basis_element_from_index(b);
         if elt.q_part != 0 {
             elt.to_string()
         } else {
-            algebra.polynomial_generator_to_string(degree, idx, "P")
+            algebra.polynomial_generator_to_string(b, "P")
         }
     }
 
@@ -379,8 +386,10 @@ mod tests {
                     let t = t1 + t2;
                     for i1 in 0..algebra.dimension(t1) {
                         for i2 in 0..algebra.dimension(t2) {
-                            let m1 = algebra.basis_element_from_index(t1, i1);
-                            let m2 = algebra.basis_element_from_index(t2, i2);
+                            let m1 =
+                                algebra.basis_element_from_index(AlgebraBasisElement::new(t1, i1));
+                            let m2 =
+                                algebra.basis_element_from_index(AlgebraBasisElement::new(t2, i2));
 
                             let mut ours = FpVector::new(TWO, algebra.dimension(t));
                             algebra.multiply(ours.as_slice_mut(), 1, m1, m2);
@@ -424,8 +433,10 @@ mod tests {
                     let t = t1 + t2;
                     for i1 in 0..algebra.dimension(t1) {
                         for i2 in 0..algebra.dimension(t2) {
-                            let m1 = algebra.basis_element_from_index(t1, i1);
-                            let m2 = algebra.basis_element_from_index(t2, i2);
+                            let m1 =
+                                algebra.basis_element_from_index(AlgebraBasisElement::new(t1, i1));
+                            let m2 =
+                                algebra.basis_element_from_index(AlgebraBasisElement::new(t2, i2));
 
                             let mut ours = FpVector::new(TWO, algebra.dimension(t));
                             algebra.multiply(ours.as_slice_mut(), 1, m1, m2);
@@ -500,7 +511,7 @@ mod tests {
                 let idx = algebra.basis_element_to_index(&q_k);
                 assert_eq!(
                     algebra.generators(degree),
-                    vec![idx],
+                    vec![AlgebraBasisElement::new(degree, idx)],
                     "Q_{k} (degree {degree}) should be the generator in its degree"
                 );
             }
@@ -509,8 +520,11 @@ mod tests {
         /// $h_0$ and the $h_{i + 1}$ have the classical algebra's names and degrees.
         #[test]
         fn filtration_one_products_are_named_classically() {
-            let named = |products: Vec<(String, i32, usize)>| -> Vec<(String, i32)> {
-                products.into_iter().map(|(name, t, _)| (name, t)).collect()
+            let named = |products: Vec<(String, AlgebraBasisElement)>| -> Vec<(String, i32)> {
+                products
+                    .into_iter()
+                    .map(|(name, b)| (name, b.degree()))
+                    .collect()
             };
             let classical = MilnorAlgebraInner::<NoExterior>::new(TWO, false);
             assert_eq!(
@@ -536,7 +550,7 @@ mod tests {
                 };
                 let idx = algebra.basis_element_to_index(&generator);
                 assert!(
-                    gens.contains(&idx),
+                    gens.contains(&AlgebraBasisElement::new(degree, idx)),
                     "P({}) (degree {degree}) is missing from the generators {gens:?}",
                     1 << k
                 );
@@ -575,7 +589,7 @@ mod tests {
                 let idx = algebra.basis_element_to_index(&generator);
                 assert_eq!(
                     algebra.generators(degree),
-                    vec![idx],
+                    vec![AlgebraBasisElement::new(degree, idx)],
                     "degree {degree} should be generated by {generator}"
                 );
             }
@@ -598,7 +612,10 @@ mod tests {
                 degree: 2,
             });
             // Sq^2 |-> Sq^2 (x) 1 + Sq^1 (x) Sq^1 + 1 (x) Sq^2.
-            assert_eq!(classical.coproduct(2, idx).len(), 3);
+            assert_eq!(
+                classical.coproduct(AlgebraBasisElement::new(2, idx)).len(),
+                3
+            );
         }
 
         /// Every non-generator is the product its decomposition claims it is.
@@ -614,19 +631,20 @@ mod tests {
             for t in 1..=MAX {
                 let generators = algebra.generators(t);
                 for i in 0..algebra.dimension(t) {
-                    if generators.contains(&i) {
+                    if generators.contains(&AlgebraBasisElement::new(t, i)) {
                         continue;
                     }
-                    let decomposition = algebra.decompose_basis_element(t, i);
+                    let decomposition =
+                        algebra.decompose_basis_element(AlgebraBasisElement::new(t, i));
                     assert!(
                         !decomposition.is_empty(),
                         "{} (degree {t}) does not decompose",
-                        algebra.basis_element_from_index(t, i)
+                        algebra.basis_element_from_index(AlgebraBasisElement::new(t, i))
                     );
 
                     let mut product = FpVector::new(TWO, algebra.dimension(t));
-                    for (c, (d1, i1), (d2, i2)) in decomposition {
-                        algebra.multiply_basis_elements(product.as_slice_mut(), c, d1, i1, d2, i2);
+                    for (c, r, s) in decomposition {
+                        algebra.multiply_basis_elements(product.as_slice_mut(), c, r, s);
                     }
                     let mut expected = FpVector::new(TWO, algebra.dimension(t));
                     expected.set_entry(i, 1);
@@ -634,7 +652,7 @@ mod tests {
                         product,
                         expected,
                         "{} (degree {t}) decomposes to the wrong element",
-                        algebra.basis_element_from_index(t, i)
+                        algebra.basis_element_from_index(AlgebraBasisElement::new(t, i))
                     );
                 }
             }
@@ -658,8 +676,8 @@ mod tests {
             for t in 1..=MAX {
                 for relation in algebra.generating_relations(t) {
                     let mut sum = FpVector::new(TWO, algebra.dimension(t));
-                    for (c, (d1, i1), (d2, i2)) in relation {
-                        algebra.multiply_basis_elements(sum.as_slice_mut(), c, d1, i1, d2, i2);
+                    for (c, r, s) in relation {
+                        algebra.multiply_basis_elements(sum.as_slice_mut(), c, r, s);
                     }
                     assert!(sum.is_zero(), "a relation in degree {t} does not vanish");
                     checked += 1;
@@ -714,12 +732,16 @@ mod tests {
 
             for t in 0..=max_degree {
                 let expected: Vec<PPart> = (0..full.dimension(t))
-                    .map(|i| full.basis_element_from_index(t, i))
+                    .map(|i| full.basis_element_from_index(AlgebraBasisElement::new(t, i)))
                     .filter(|elt| elt.q_part == 0)
                     .map(|elt| elt.p_part)
                     .collect();
                 let ours: Vec<PPart> = (0..polynomial.dimension(t))
-                    .map(|i| polynomial.basis_element_from_index(t, i).p_part)
+                    .map(|i| {
+                        polynomial
+                            .basis_element_from_index(AlgebraBasisElement::new(t, i))
+                            .p_part
+                    })
                     .collect();
                 assert_eq!(ours, expected, "the basis disagrees in degree {t}");
             }
@@ -744,8 +766,10 @@ mod tests {
                     let t = t1 + t2;
                     for i1 in 0..polynomial.dimension(t1) {
                         for i2 in 0..polynomial.dimension(t2) {
-                            let m1 = polynomial.basis_element_from_index(t1, i1);
-                            let m2 = polynomial.basis_element_from_index(t2, i2);
+                            let m1 = polynomial
+                                .basis_element_from_index(AlgebraBasisElement::new(t1, i1));
+                            let m2 = polynomial
+                                .basis_element_from_index(AlgebraBasisElement::new(t2, i2));
 
                             let mut ours = FpVector::new(prime, polynomial.dimension(t));
                             polynomial.multiply(ours.as_slice_mut(), 1, m1, m2);
@@ -759,7 +783,8 @@ mod tests {
                                 if c == 0 {
                                     continue;
                                 }
-                                let elt = full.basis_element_from_index(t, i);
+                                let elt =
+                                    full.basis_element_from_index(AlgebraBasisElement::new(t, i));
                                 assert_eq!(
                                     elt.q_part, 0,
                                     "({m1}) * ({m2}) leaves the polynomial part"
@@ -789,18 +814,19 @@ mod tests {
             for t in 1..=max_degree {
                 let generators = algebra.generators(t);
                 for i in 0..algebra.dimension(t) {
-                    if generators.contains(&i) {
+                    if generators.contains(&AlgebraBasisElement::new(t, i)) {
                         continue;
                     }
-                    let decomposition = algebra.decompose_basis_element(t, i);
+                    let decomposition =
+                        algebra.decompose_basis_element(AlgebraBasisElement::new(t, i));
                     assert!(
                         !decomposition.is_empty(),
                         "{} (degree {t}) is neither a generator nor decomposable",
-                        algebra.basis_element_to_string(t, i)
+                        algebra.basis_element_to_string(AlgebraBasisElement::new(t, i))
                     );
                     let mut product = FpVector::new(prime, algebra.dimension(t));
-                    for (c, (d1, i1), (d2, i2)) in decomposition {
-                        algebra.multiply_basis_elements(product.as_slice_mut(), c, d1, i1, d2, i2);
+                    for (c, r, s) in decomposition {
+                        algebra.multiply_basis_elements(product.as_slice_mut(), c, r, s);
                     }
                     let mut expected = FpVector::new(prime, algebra.dimension(t));
                     expected.set_entry(i, 1);
@@ -808,7 +834,7 @@ mod tests {
                         product,
                         expected,
                         "{} (degree {t}) decomposes to the wrong element",
-                        algebra.basis_element_to_string(t, i)
+                        algebra.basis_element_to_string(AlgebraBasisElement::new(t, i))
                     );
                 }
             }
@@ -830,8 +856,8 @@ mod tests {
             for t in 1..=max_degree {
                 for relation in algebra.generating_relations(t) {
                     let mut sum = FpVector::new(prime, algebra.dimension(t));
-                    for (c, (d1, i1), (d2, i2)) in relation {
-                        algebra.multiply_basis_elements(sum.as_slice_mut(), c, d1, i1, d2, i2);
+                    for (c, r, s) in relation {
+                        algebra.multiply_basis_elements(sum.as_slice_mut(), c, r, s);
                     }
                     assert!(sum.is_zero(), "a relation in degree {t} does not vanish");
                     checked += 1;
@@ -861,9 +887,9 @@ mod tests {
             // Looking each one up by index is itself the check that it is in the basis.
             let products = algebra.default_filtration_one_products();
             assert_eq!(products.len(), 4);
-            for (i, (name, degree, _)) in products.iter().enumerate() {
+            for (i, (name, b)) in products.iter().enumerate() {
                 assert_eq!(name, &format!("h_{i}"));
-                assert_eq!(*degree, algebra.q() * prime.pow(i as u32) as i32);
+                assert_eq!(b.degree(), algebra.q() * prime.pow(i as u32) as i32);
             }
         }
 

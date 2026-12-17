@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use auto_impl::auto_impl;
-use fp::{
-    prime::ValidPrime,
-    vector::{FpSlice, FpSliceMut},
-};
+use fp::{prime::ValidPrime, vector::FpSliceMut};
 use itertools::Itertools;
 
-use crate::algebra::Algebra;
+use crate::{
+    algebra::Algebra,
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement, ModuleElement},
+};
 
 /// A bounded below module over an algebra.
 ///
@@ -54,10 +54,8 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     );
 
     /// Non-panicking variant of [`Module::act_on_basis`]. Validates the operation and
@@ -67,11 +65,11 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) -> Result<(), ActError> {
+        let (op_degree, op_index) = (op.degree(), op.idx());
+        let (mod_degree, mod_index) = (x.degree(), x.idx());
         if op_degree < 0 {
             return Err(ActError::IndexOutOfRange(format!(
                 "op_degree {op_degree} is negative"
@@ -99,7 +97,7 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
                  {mod_degree}"
             )));
         }
-        self.act_on_basis(result, coeff, op_degree, op_index, mod_degree, mod_index);
+        self.act_on_basis(result, coeff, op, x);
         Ok(())
     }
 
@@ -110,11 +108,11 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        input_degree: i32,
-        input: FpSlice,
+        op: AlgebraBasisElement,
+        input: ModuleElement<'_>,
     ) -> Result<(), ActError> {
+        let (op_degree, op_index) = (op.degree(), op.idx());
+        let input_degree = input.degree();
         if op_degree < 0 {
             return Err(ActError::IndexOutOfRange(format!(
                 "op_degree {op_degree} is negative"
@@ -136,18 +134,18 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         }
         self.compute_basis(input_degree);
         let input_dim = self.dimension(input_degree);
-        if input.len() > input_dim {
+        if input.vec().len() > input_dim {
             return Err(ActError::InvalidInput(format!(
                 "input length {} exceeds module dimension {input_dim} in degree {input_degree}",
-                input.len()
+                input.vec().len()
             )));
         }
-        self.act(result, coeff, op_degree, op_index, input_degree, input);
+        self.act(result, coeff, op, input);
         Ok(())
     }
 
     /// The name of a basis element. This is useful for debugging and printing results.
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String;
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String;
 
     /// Whether this is the unit module.
     fn is_unit(&self) -> bool {
@@ -190,22 +188,13 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        input_degree: i32,
-        input: FpSlice,
+        op: AlgebraBasisElement,
+        input: ModuleElement<'_>,
     ) {
-        assert!(input.len() <= self.dimension(input_degree));
+        assert!(input.vec().len() <= self.dimension(input.degree()));
         let p = self.prime();
-        for (i, v) in input.iter_nonzero() {
-            self.act_on_basis(
-                result.copy(),
-                (coeff * v) % p,
-                op_degree,
-                op_index,
-                input_degree,
-                i,
-            );
+        for (x, v) in input.terms() {
+            self.act_on_basis(result.copy(), (coeff * v) % p, op, x);
         }
     }
 
@@ -213,23 +202,14 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op: FpSlice,
-        input_degree: i32,
-        input: FpSlice,
+        op: AlgebraElement<'_>,
+        input: ModuleElement<'_>,
     ) {
-        assert_eq!(input.len(), self.dimension(input_degree));
-        assert_eq!(op.len(), self.algebra().dimension(op_degree));
+        assert_eq!(input.vec().len(), self.dimension(input.degree()));
+        assert_eq!(op.vec().len(), self.algebra().dimension(op.degree()));
         let p = self.prime();
-        for (i, v) in op.iter_nonzero() {
-            self.act(
-                result.copy(),
-                (coeff * v) % p,
-                op_degree,
-                i,
-                input_degree,
-                input,
-            );
+        for (op_i, v) in op.terms() {
+            self.act(result.copy(), (coeff * v) % p, op_i, input.view());
         }
     }
 
@@ -237,37 +217,28 @@ pub trait Module: std::fmt::Display + std::any::Any + Send + Sync {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op: FpSlice,
-        input_degree: i32,
-        input_index: usize,
+        op: AlgebraElement<'_>,
+        x: ModuleBasisElement,
     ) {
-        assert_eq!(op.len(), self.algebra().dimension(op_degree));
+        assert_eq!(op.vec().len(), self.algebra().dimension(op.degree()));
         let p = self.prime();
-        for (i, v) in op.iter_nonzero() {
-            self.act_on_basis(
-                result.copy(),
-                (coeff * v) % p,
-                op_degree,
-                i,
-                input_degree,
-                input_index,
-            );
+        for (op_i, v) in op.terms() {
+            self.act_on_basis(result.copy(), (coeff * v) % p, op_i, x);
         }
     }
 
     /// Gives the name of an element. The default implementation is derived from
     /// [`Module::basis_element_to_string`] in the obvious way.
-    fn element_to_string(&self, degree: i32, element: FpSlice) -> String {
+    fn element_to_string(&self, element: ModuleElement<'_>) -> String {
         let result = element
-            .iter_nonzero()
-            .map(|(idx, value)| {
+            .terms()
+            .map(|(x, value)| {
                 let coeff = if value == 1 {
                     "".to_string()
                 } else {
                     format!("{value} ")
                 };
-                let basis_elt = self.basis_element_to_string(degree, idx);
+                let basis_elt = self.basis_element_to_string(x);
                 format!("{coeff}{basis_elt}")
             })
             .join(" + ");

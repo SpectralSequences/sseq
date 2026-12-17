@@ -7,7 +7,7 @@ use std::{
     io::{BufWriter, Write as _},
 };
 
-use algebra::{Algebra, AlgebraType, MilnorAlgebra, module::Module};
+use algebra::{Algebra, AlgebraType, MilnorAlgebra, element::AlgebraBasisElement, module::Module};
 use ext::{chain_complex::ChainComplex, utils::query_module};
 use itertools::Itertools;
 
@@ -64,7 +64,8 @@ fn main() -> anyhow::Result<()> {
                         row_count += 1;
                         write!(buffer, "{gen_count} {op_deg} {algebra_dim} i").unwrap();
                         for (op_idx, _) in slice.iter_nonzero() {
-                            let elt = algebra.basis_element_from_index(op_deg, op_idx);
+                            let elt = algebra
+                                .basis_element_from_index(AlgebraBasisElement::new(op_deg, op_idx));
                             write!(buffer, "({:?})", elt.p_part.iter().format(",")).unwrap();
                         }
                         writeln!(buffer, ".").unwrap();

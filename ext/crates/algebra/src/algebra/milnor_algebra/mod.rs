@@ -4,12 +4,17 @@ use std::marker::PhantomData;
 use fp::vector::FpVector;
 use fp::{
     prime::{Prime, ValidPrime},
-    vector::{FpSlice, FpSliceMut},
+    vector::FpSliceMut,
 };
 use once::OnceVec;
 use rustc_hash::FxHashMap as HashMap;
 
-use crate::algebra::{Algebra, Bialgebra, GeneratedAlgebra, UnstableAlgebra, combinatorics};
+use crate::{
+    algebra::{
+        Algebra, Bialgebra, CoproductTerm, GeneratedAlgebra, UnstableAlgebra, combinatorics,
+    },
+    element::{AlgebraBasisElement, AlgebraElement},
+};
 
 mod algebra_impl;
 mod antidiagonal;
@@ -110,7 +115,9 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         F::HAS_EXTERIOR || self.unstable_enabled
     }
 
-    pub fn basis_element_from_index(&self, degree: i32, idx: usize) -> MilnorBasisElement {
+    /// The Milnor basis element `b`.
+    pub fn basis_element_from_index(&self, b: AlgebraBasisElement) -> MilnorBasisElement {
+        let (degree, idx) = (b.degree(), b.idx());
         if self.stores_basis_table() {
             self.basis_table[degree as usize][idx]
         } else {
@@ -314,12 +321,12 @@ impl MilnorAlgebra {
         pub fn q(&self) -> i32;
         pub fn profile(&self) -> &MilnorProfile;
         pub fn compute_degree(&self, elt: &mut MilnorBasisElement);
-        pub fn basis_element_from_index(&self, degree: i32, idx: usize) -> MilnorBasisElement;
+        pub fn basis_element_from_index(&self, b: AlgebraBasisElement) -> MilnorBasisElement;
         pub fn try_basis_element_to_index(&self, elt: &MilnorBasisElement) -> Option<usize>;
         pub fn basis_element_to_index(&self, elt: &MilnorBasisElement) -> usize;
         pub fn ppart_table(&self, t: i32) -> &[PPart];
-        pub fn try_beps_pn(&self, e: u32, x: PPartEntry) -> Option<(i32, usize)>;
-        pub fn beps_pn(&self, e: u32, x: PPartEntry) -> (i32, usize);
+        pub fn try_beps_pn(&self, e: u32, x: PPartEntry) -> Option<AlgebraBasisElement>;
+        pub fn beps_pn(&self, e: u32, x: PPartEntry) -> AlgebraBasisElement;
         pub fn multiply(&self, res: FpSliceMut, coef: u32, m1: MilnorBasisElement, m2: MilnorBasisElement);
         pub fn multiply_with_allocation(&self, res: FpSliceMut, coef: u32, m1: MilnorBasisElement, m2: MilnorBasisElement, excess: i32, allocation: PPartAllocation) -> PPartAllocation;
         pub fn seqno_applicable(&self) -> bool;
@@ -354,9 +361,9 @@ impl MilnorAlgebra {
 /// Forwards to the classical shape, which is the only one with a coproduct.
 impl Bialgebra for MilnorAlgebra {
     /// See [`MilnorAlgebraInner::coproduct`].
-    fn coproduct(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize, i32, usize)> {
+    fn coproduct(&self, x: AlgebraBasisElement) -> Vec<CoproductTerm> {
         match self {
-            Self::Polynomial(a) => a.coproduct(op_deg, op_idx),
+            Self::Polynomial(a) => a.coproduct(x),
             Self::Exterior(_) => {
                 unimplemented!("Coproduct is only supported for the classical algebra at p = 2")
             }
@@ -364,8 +371,8 @@ impl Bialgebra for MilnorAlgebra {
     }
 
     /// The coproduct is computed directly on basis elements, so no decomposition is needed.
-    fn decompose(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize)> {
-        vec![(op_deg, op_idx)]
+    fn decompose(&self, x: AlgebraBasisElement) -> Vec<AlgebraBasisElement> {
+        vec![x]
     }
 }
 
@@ -396,17 +403,18 @@ mod tests {
         algebra.compute_basis(max_degree);
         for t in 0..max_degree {
             for i in 0..algebra.dimension(t) {
-                let elt = algebra.basis_element_to_string(t, i);
+                let b = AlgebraBasisElement::new(t, i);
+                let elt = algebra.basis_element_to_string(b);
                 assert_eq!(
-                    Some((t, i)),
+                    Some(b),
                     algebra.basis_element_from_string(&elt),
                     "Error parsing {elt}"
                 );
             }
-            for i in algebra.generators(t) {
-                let elt = algebra.generator_to_string(t, i);
+            for b in algebra.generators(t) {
+                let elt = algebra.generator_to_string(b);
                 assert_eq!(
-                    Some((t, i)),
+                    Some(b),
                     algebra.basis_element_from_string(&elt),
                     "Error parsing {elt}"
                 );
@@ -426,7 +434,7 @@ mod tests {
         for t in 0..=max_degree {
             let mut seen = HashMap::default();
             for i in 0..algebra.dimension(t) {
-                let elt = algebra.basis_element_from_index(t, i);
+                let elt = algebra.basis_element_from_index(AlgebraBasisElement::new(t, i));
                 // The packed value plus the q-part identifies the element within its degree.
                 assert!(
                     seen.insert((elt.p_part.bits(), elt.q_part), i).is_none(),
@@ -472,7 +480,7 @@ mod tests {
             assert_eq!(algebra.dimension(t), names.len(), "dimension in degree {t}");
             for (i, name) in names.iter().enumerate() {
                 assert_eq!(
-                    &algebra.basis_element_to_string(t, i),
+                    &algebra.basis_element_to_string(AlgebraBasisElement::new(t, i)),
                     name,
                     "degree {t}, index {i}"
                 );
@@ -503,7 +511,7 @@ mod tests {
                     p_part,
                     degree: t,
                 };
-                let actual = algebra.basis_element_from_index(t, i);
+                let actual = algebra.basis_element_from_index(AlgebraBasisElement::new(t, i));
                 assert_eq!(actual.p_part, expected.p_part, "degree {t}, index {i}");
                 assert_eq!(actual.q_part, expected.q_part, "degree {t}, index {i}");
                 assert_eq!(actual.degree, expected.degree, "degree {t}, index {i}");
@@ -523,7 +531,7 @@ mod tests {
         // Every stored element still round-trips through the index map.
         for t in 0..=60 {
             for i in 0..algebra.dimension(t) {
-                let elt = algebra.basis_element_from_index(t, i);
+                let elt = algebra.basis_element_from_index(AlgebraBasisElement::new(t, i));
                 assert_eq!(algebra.basis_element_to_index(&elt), i);
             }
         }
@@ -539,7 +547,7 @@ mod tests {
         for d in 0..=max_degree {
             let dim = algebra.dimension(d);
             for i in 0..dim {
-                let elt = algebra.basis_element_from_index(d, i);
+                let elt = algebra.basis_element_from_index(AlgebraBasisElement::new(d, i));
                 assert_eq!(
                     algebra.basis_element_to_index(&elt),
                     i,

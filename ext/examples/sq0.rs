@@ -84,17 +84,19 @@ mod double {
         use algebra::{
             AdemAlgebra, Algebra, MilnorAlgebra, SteenrodAlgebra,
             adem_algebra::AdemBasisElement,
+            element::AlgebraBasisElement,
             milnor_algebra::{MilnorBasisElement, PPart},
         };
 
         pub trait DoubleAlgebra: Algebra {
-            /// `degree` is guaranteed to be even
-            fn halve(&self, degree: i32, idx: usize) -> Option<usize>;
+            /// The basis element whose double is `op`, if any. `op` has even degree.
+            fn halve(&self, op: AlgebraBasisElement) -> Option<AlgebraBasisElement>;
         }
 
         impl DoubleAlgebra for MilnorAlgebra {
-            fn halve(&self, degree: i32, idx: usize) -> Option<usize> {
-                let elt = self.basis_element_from_index(degree, idx);
+            fn halve(&self, op: AlgebraBasisElement) -> Option<AlgebraBasisElement> {
+                let degree = op.degree();
+                let elt = self.basis_element_from_index(op);
                 let p_part = elt
                     .p_part
                     .iter()
@@ -106,17 +108,19 @@ mod double {
                         }
                     })
                     .collect::<Option<PPart>>()?;
-                Some(self.basis_element_to_index(&MilnorBasisElement {
+                let idx = self.basis_element_to_index(&MilnorBasisElement {
                     degree: degree / 2,
                     p_part,
                     q_part: 0,
-                }))
+                });
+                Some(AlgebraBasisElement::new(degree / 2, idx))
             }
         }
 
         impl DoubleAlgebra for AdemAlgebra {
-            fn halve(&self, degree: i32, idx: usize) -> Option<usize> {
-                let elt = self.basis_element_from_index(degree, idx);
+            fn halve(&self, op: AlgebraBasisElement) -> Option<AlgebraBasisElement> {
+                let degree = op.degree();
+                let elt = self.basis_element_from_index(op);
                 let ps = elt
                     .ps
                     .iter()
@@ -128,20 +132,21 @@ mod double {
                         }
                     })
                     .collect::<Option<Vec<_>>>()?;
-                Some(self.basis_element_to_index(&AdemBasisElement {
+                let idx = self.basis_element_to_index(&AdemBasisElement {
                     degree: degree / 2,
                     ps,
                     bocksteins: 0,
                     p_or_sq: false,
-                }))
+                });
+                Some(AlgebraBasisElement::new(degree / 2, idx))
             }
         }
 
         impl DoubleAlgebra for SteenrodAlgebra {
-            fn halve(&self, degree: i32, idx: usize) -> Option<usize> {
+            fn halve(&self, op: AlgebraBasisElement) -> Option<AlgebraBasisElement> {
                 match self {
-                    SteenrodAlgebra::AdemAlgebra(a) => a.halve(degree, idx),
-                    SteenrodAlgebra::MilnorAlgebra(a) => a.halve(degree, idx),
+                    SteenrodAlgebra::AdemAlgebra(a) => a.halve(op),
+                    SteenrodAlgebra::MilnorAlgebra(a) => a.halve(op),
                 }
             }
         }
@@ -150,10 +155,13 @@ mod double {
     pub mod double_module {
         use std::sync::Arc;
 
-        use algebra::module::{Module, homomorphism::ModuleHomomorphism};
+        use algebra::{
+            element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
+            module::{Module, homomorphism::ModuleHomomorphism},
+        };
         use fp::{
             matrix::{Matrix, MatrixSliceMut, QuasiInverse, Subspace},
-            vector::{FpSlice, FpSliceMut},
+            vector::FpSliceMut,
         };
 
         use super::DoubleAlgebra;
@@ -207,28 +215,25 @@ mod double {
                 &self,
                 result: fp::vector::FpSliceMut,
                 coeff: u32,
-                op_degree: i32,
-                op_index: usize,
-                mod_degree: i32,
-                mod_index: usize,
+                op: AlgebraBasisElement,
+                x: ModuleBasisElement,
             ) {
-                if op_degree % 2 == 1 {
+                if op.degree() % 2 == 1 {
                     return;
                 }
-                if let Some(op_index) = self.algebra().halve(op_degree, op_index) {
+                if let Some(op) = self.algebra().halve(op) {
                     self.inner.act_on_basis(
                         result,
                         coeff,
-                        op_degree / 2,
-                        op_index,
-                        mod_degree / 2,
-                        mod_index,
+                        op,
+                        ModuleBasisElement::new(x.degree() / 2, x.idx()),
                     );
                 }
             }
 
-            fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-                self.inner.basis_element_to_string(degree / 2, idx)
+            fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+                self.inner
+                    .basis_element_to_string(ModuleBasisElement::new(x.degree() / 2, x.idx()))
             }
 
             /// Whether this is the unit module.
@@ -261,30 +266,26 @@ mod double {
                 &self,
                 result: FpSliceMut,
                 coeff: u32,
-                op_degree: i32,
-                op_index: usize,
-                input_degree: i32,
-                input: FpSlice,
+                op: AlgebraBasisElement,
+                input: ModuleElement<'_>,
             ) {
-                if op_degree % 2 == 1 {
+                if op.degree() % 2 == 1 {
                     return;
                 }
-                if let Some(op_index) = self.algebra().halve(op_degree, op_index) {
+                if let Some(op) = self.algebra().halve(op) {
                     self.inner.act(
                         result,
                         coeff,
-                        op_degree / 2,
-                        op_index,
-                        input_degree / 2,
-                        input,
+                        op,
+                        ModuleElement::new(input.degree() / 2, input.vec()),
                     );
                 }
             }
 
             /// Gives the name of an element. The default implementation is derived from
             /// [`Module::basis_element_to_string`] in the obvious way.
-            fn element_to_string(&self, degree: i32, element: FpSlice) -> String {
-                self.inner.element_to_string(degree, element)
+            fn element_to_string(&self, element: ModuleElement<'_>) -> String {
+                self.inner.element_to_string(element)
             }
         }
 
@@ -338,16 +339,22 @@ mod double {
                 &self,
                 result: FpSliceMut,
                 coeff: u32,
-                input_degree: i32,
-                input_idx: usize,
+                x: ModuleBasisElement,
             ) {
-                self.inner
-                    .apply_to_basis_element(result, coeff, input_degree / 2, input_idx)
+                self.inner.apply_to_basis_element(
+                    result,
+                    coeff,
+                    ModuleBasisElement::new(x.degree() / 2, x.idx()),
+                )
             }
 
-            fn apply(&self, result: FpSliceMut, coeff: u32, input_degree: i32, input: FpSlice) {
-                if input_degree % 2 == 0 {
-                    self.inner.apply(result, coeff, input_degree / 2, input)
+            fn apply(&self, result: FpSliceMut, coeff: u32, input: ModuleElement<'_>) {
+                if input.degree() % 2 == 0 {
+                    self.inner.apply(
+                        result,
+                        coeff,
+                        ModuleElement::new(input.degree() / 2, input.vec()),
+                    )
                 }
             }
 
@@ -398,9 +405,12 @@ mod double {
 
             /// Attempt to apply quasi inverse to the input. Returns whether the operation was
             /// successful. This is required to either always succeed or always fail for each degree.
-            fn apply_quasi_inverse(&self, result: FpSliceMut, degree: i32, input: FpSlice) -> bool {
-                if degree % 2 == 0 {
-                    self.inner.apply_quasi_inverse(result, degree / 2, input)
+            fn apply_quasi_inverse(&self, result: FpSliceMut, input: ModuleElement<'_>) -> bool {
+                if input.degree() % 2 == 0 {
+                    self.inner.apply_quasi_inverse(
+                        result,
+                        ModuleElement::new(input.degree() / 2, input.vec()),
+                    )
                 } else {
                     true
                 }

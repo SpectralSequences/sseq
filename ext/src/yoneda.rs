@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use algebra::{
     AdemAlgebra, Algebra, GeneratedAlgebra, MilnorAlgebra, SteenrodAlgebra,
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{
         FDModule, FreeModule, Module, QuotientModule as QM,
         homomorphism::{
@@ -56,7 +57,7 @@ fn rate_operation<A: Algebra>(algebra: &Arc<A>, op_deg: i32, op_idx: usize) -> i
 }
 
 fn rate_milnor_operation(algebra: &MilnorAlgebra, deg: i32, idx: usize) -> i32 {
-    let elt = algebra.basis_element_from_index(deg, idx);
+    let elt = algebra.basis_element_from_index(AlgebraBasisElement::new(deg, idx));
     elt.p_part
         .iter()
         .enumerate()
@@ -65,7 +66,7 @@ fn rate_milnor_operation(algebra: &MilnorAlgebra, deg: i32, idx: usize) -> i32 {
 }
 
 fn rate_adem_operation(algebra: &AdemAlgebra, deg: i32, idx: usize) -> i32 {
-    let elt = algebra.basis_element_from_index(deg, idx);
+    let elt = algebra.basis_element_from_index(AlgebraBasisElement::new(deg, idx));
     elt.ps.iter().map(|&r| r.count_ones()).sum::<u32>() as i32
 }
 
@@ -304,7 +305,7 @@ where
 
                     for (i, mut row) in differentials.iter_mut().enumerate() {
                         let j = prev.basis_list[t][i];
-                        d.apply_to_basis_element(row.copy(), 1, t, j);
+                        d.apply_to_basis_element(row.copy(), 1, ModuleBasisElement::new(t, j));
                         curr.reduce(t, row);
                     }
 
@@ -437,7 +438,11 @@ where
 
                     let mut indices = start..end;
                     target.quotient_vectors(t, |row| {
-                        d.apply_to_basis_element(row, 1, t, indices.next()?);
+                        d.apply_to_basis_element(
+                            row,
+                            1,
+                            ModuleBasisElement::new(t, indices.next()?),
+                        );
                         Some(())
                     });
                     check!(t);
@@ -522,7 +527,7 @@ where
             });
 
             target.quotient_vectors(t, |row| {
-                d.apply(row, 1, t, source_iter2.next()?);
+                d.apply(row, 1, ModuleElement::new(t, source_iter2.next()?));
                 Some(())
             });
 
@@ -578,15 +583,15 @@ where
     let algebra = source.algebra();
     let p = algebra.prime();
 
-    let mut generators: Vec<(i32, usize)> = Vec::new();
+    let mut generators: Vec<AlgebraBasisElement> = Vec::new();
     let mut target_dims = Vec::new();
 
     let source_orig_dimension = source.module.dimension(t);
     let source_dimension = source.dimension(t);
 
     for op_deg in 1..=source.max_degree().unwrap() - t {
-        for op_idx in algebra.generators(op_deg) {
-            generators.push((op_deg, op_idx));
+        for op in algebra.generators(op_deg) {
+            generators.push(op);
             target_dims.push(source.module.dimension(t + op_deg));
         }
     }
@@ -615,28 +620,34 @@ where
         let mut row = matrix.row_segment_mut(row_idx, 0, 0);
 
         let mut cols = target_dims.iter().copied();
-        for (op_deg, op_idx) in &generators {
+        for &op in &generators {
             let len = cols.next().unwrap();
             source.act_on_original_basis(
                 row.slice_mut(offset, offset + len),
                 1,
-                *op_deg,
-                *op_idx,
-                t,
-                i,
+                op,
+                ModuleBasisElement::new(t, i),
             );
             offset += len;
         }
 
         if let Some(m) = &augmentation_map {
             let len = cols.next().unwrap();
-            m.apply_to_basis_element(row.slice_mut(offset, offset + len), 1, t, i);
+            m.apply_to_basis_element(
+                row.slice_mut(offset, offset + len),
+                1,
+                ModuleBasisElement::new(t, i),
+            );
             offset += len;
         }
 
         if let Some(m) = &preserve_map {
             let len = cols.next().unwrap();
-            m.apply_to_basis_element(row.slice_mut(offset, offset + len), 1, t, i);
+            m.apply_to_basis_element(
+                row.slice_mut(offset, offset + len),
+                1,
+                ModuleBasisElement::new(t, i),
+            );
             offset += len;
         }
 

@@ -2,17 +2,20 @@ use std::cell::Cell;
 
 use fp::{
     prime::{Binomial, Prime, ValidPrime, iter::BitflagIterator},
-    vector::{FpSlice, FpSliceMut},
+    vector::FpSliceMut,
 };
 
 use super::{MilnorAlgebraInner, MilnorBasisElement, MilnorShape, PPart, PPartEntry, antidiagonal};
-use crate::algebra::{Algebra, UnstableAlgebra};
+use crate::{
+    algebra::{Algebra, UnstableAlgebra},
+    element::{AlgebraBasisElement, AlgebraElement},
+};
 
 // Multiplication logic
 impl<F: MilnorShape> MilnorAlgebraInner<F> {
-    /// Return the degree and index of $Q_1^e P(x)$, or `None` if the element is not present
+    /// Return the basis element $Q_1^e P(x)$, or `None` if the element is not present
     /// (e.g. out of range or excluded by the profile).
-    pub fn try_beps_pn(&self, e: u32, x: PPartEntry) -> Option<(i32, usize)> {
+    pub fn try_beps_pn(&self, e: u32, x: PPartEntry) -> Option<AlgebraBasisElement> {
         // `x` and `e` are unbounded, so compute the degree in `i64` and only narrow it once the
         // bound has ruled the wide cases out.
         let degree = self.q() as i64 * x as i64 + e as i64;
@@ -26,11 +29,11 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
             q_part: e,
             p_part: PPart::from_iter([x]),
         })
-        .map(|index| (degree, index))
+        .map(|index| AlgebraBasisElement::new(degree, index))
     }
 
-    /// Return the degree and index of $Q_1^e P(x)$.
-    pub fn beps_pn(&self, e: u32, x: PPartEntry) -> (i32, usize) {
+    /// Return the basis element $Q_1^e P(x)$.
+    pub fn beps_pn(&self, e: u32, x: PPartEntry) -> AlgebraBasisElement {
         self.try_beps_pn(e, x).unwrap()
     }
 
@@ -197,34 +200,34 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         multiplier.into_allocation()
     }
 
+    /// Adds `coef` times the product `m1 * s` to `res`.
     pub fn multiply_basis_by_element(
         &self,
         res: FpSliceMut,
         coef: u32,
         m1: MilnorBasisElement,
-        s_deg: i32,
-        s: FpSlice,
+        s: AlgebraElement<'_>,
     ) {
         PPartAllocation::with_local(|allocation| {
-            self.multiply_basis_by_element_with_allocation(res, coef, m1, s_deg, s, allocation)
+            self.multiply_basis_by_element_with_allocation(res, coef, m1, s, allocation)
         });
     }
 
+    /// Adds `coef` times the product `m1 * s` to `res`, reusing `allocation`, which it returns.
     pub(super) fn multiply_basis_by_element_with_allocation(
         &self,
         mut res: FpSliceMut,
         coef: u32,
         m1: MilnorBasisElement,
-        s_deg: i32,
-        s: FpSlice,
+        s: AlgebraElement<'_>,
         mut allocation: PPartAllocation,
     ) -> PPartAllocation {
-        for (i, c) in s.iter_nonzero() {
+        for (s_i, c) in s.terms() {
             allocation = self.multiply_with_allocation(
                 res.copy(),
                 coef * c,
                 m1,
-                self.basis_element_from_index(s_deg, i),
+                self.basis_element_from_index(s_i),
                 i32::MAX,
                 allocation,
             );
@@ -685,8 +688,10 @@ mod tests {
                 };
                 for r_idx in 0..algebra.dimension(r_deg) {
                     for s_idx in 0..algebra.dimension(s_deg) {
-                        let m1 = algebra.basis_element_from_index(r_deg, r_idx);
-                        let m2 = algebra.basis_element_from_index(s_deg, s_idx);
+                        let m1 = algebra
+                            .basis_element_from_index(AlgebraBasisElement::new(r_deg, r_idx));
+                        let m2 = algebra
+                            .basis_element_from_index(AlgebraBasisElement::new(s_deg, s_idx));
                         for &excess in &excesses {
                             let mut want =
                                 FpVector::new(algebra.prime(), algebra.dimension(out_deg));
@@ -696,19 +701,15 @@ mod tests {
                                 algebra.multiply_basis_elements(
                                     got.as_slice_mut(),
                                     1,
-                                    r_deg,
-                                    r_idx,
-                                    s_deg,
-                                    s_idx,
+                                    AlgebraBasisElement::new(r_deg, r_idx),
+                                    AlgebraBasisElement::new(s_deg, s_idx),
                                 );
                             } else {
                                 algebra.multiply_basis_elements_unstable(
                                     got.as_slice_mut(),
                                     1,
-                                    r_deg,
-                                    r_idx,
-                                    s_deg,
-                                    s_idx,
+                                    AlgebraBasisElement::new(r_deg, r_idx),
+                                    AlgebraBasisElement::new(s_deg, s_idx),
                                     excess,
                                 );
                             }

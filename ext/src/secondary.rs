@@ -2,6 +2,7 @@ use std::{io, sync::Arc};
 
 use algebra::{
     Algebra,
+    element::{AlgebraElement, ModuleElement},
     module::{
         FreeModule, Module,
         homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
@@ -162,10 +163,8 @@ impl<A: PairAlgebra> SecondaryComposite<A> {
                 algebra.sigma_multiply(
                     &mut self.composite[gen_deg2][gen_idx2],
                     coeff,
-                    op_deg1,
-                    slice1,
-                    op_deg2,
-                    slice2,
+                    AlgebraElement::new(op_deg1, slice1),
+                    AlgebraElement::new(op_deg2, slice2),
                 )
             }
         }
@@ -191,8 +190,7 @@ impl<A: PairAlgebra> SecondaryComposite<A> {
                 algebra.a_multiply(
                     result.slice_mut(offset, offset + len),
                     coeff,
-                    op_degree,
-                    op,
+                    AlgebraElement::new(op_degree, op),
                     module_op_deg,
                     c,
                 );
@@ -322,7 +320,8 @@ impl<A: PairAlgebra + Send + Sync> SecondaryHomotopy<A> {
         }
 
         if full {
-            self.homotopies.apply(result, coeff, elt_degree, elt);
+            self.homotopies
+                .apply(result, coeff, ModuleElement::new(elt_degree, elt));
         }
     }
 
@@ -561,8 +560,7 @@ pub trait SecondaryLift: Sync + Sized {
                 self.homotopies()[g.s() - 1].homotopies.apply(
                     v.as_slice_mut(),
                     1,
-                    g.t(),
-                    d.output(g.t(), g.idx()).as_slice(),
+                    ModuleElement::new(g.t(), d.output(g.t(), g.idx()).as_slice()),
                 );
             }
             v
@@ -584,7 +582,11 @@ pub trait SecondaryLift: Sync + Sized {
             // Check that we indeed had a lift
             let d = target.differential(target_b.s());
             for (src, tgt) in std::iter::zip(&results, &mut intermediates) {
-                d.apply(tgt.as_slice_mut(), p - 1, target_b.t(), src.as_slice());
+                d.apply(
+                    tgt.as_slice_mut(),
+                    p - 1,
+                    ModuleElement::new(target_b.t(), src.as_slice()),
+                );
                 anyhow::ensure!(
                     tgt.is_zero(),
                     "secondary: Failed to lift at {b}. This likely indicates an invalid input."

@@ -1,4 +1,4 @@
-use algebra::module::Module;
+use algebra::{element::ModuleBasisElement, module::Module};
 use bivec::BiVec;
 use enum_dispatch::enum_dispatch;
 use ext::{CCC, chain_complex::FreeChainComplex};
@@ -360,7 +360,7 @@ impl ActionT for QueryTable {
         }
         let dimension = module.dimension(self.b.t());
         let string = (0..dimension)
-            .map(|i| module.basis_element_to_string(self.b.t(), i))
+            .map(|i| module.basis_element_to_string(ModuleBasisElement::new(self.b.t(), i)))
             .join(", ");
         Some(Message {
             recipients: vec![],
