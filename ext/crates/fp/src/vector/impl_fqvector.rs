@@ -36,11 +36,15 @@ impl<F: Field> FqVector<F> {
         Ok(v)
     }
 
-    /// Overwrites the limbs with ones read from `data`, clearing any bits outside the entries,
-    /// also when the read fails partway.
+    /// Overwrites the limbs with ones read from `data`, clearing any bits outside the entries.
+    /// Fails if the read does, leaving the limbs read so far, or if an entry read does not
+    /// encode a field element, leaving zero.
     pub fn update_from_bytes(&mut self, data: &mut impl io::Read) -> io::Result<()> {
         let read = crate::limb::from_bytes(self.limbs_mut(), data);
-        self.clear_padding();
+        if let Err(e) = self.validate() {
+            self.set_to_zero();
+            return Err(io::Error::new(io::ErrorKind::InvalidData, e));
+        }
         read
     }
 
