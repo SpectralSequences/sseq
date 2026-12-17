@@ -429,6 +429,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "odd-primes")]
     fn test_evaluate_3() {
         let ev = SteenrodEvaluator::new(ValidPrime::new(3));
 
@@ -460,9 +461,11 @@ mod tests {
         );
     }
 
-    #[rstest(p, max_degree, case(2, 32), case(3, 60))]
+    #[rstest]
+    #[case(2, 32)]
+    #[cfg_attr(feature = "odd-primes", case(3, 60))]
     #[trace]
-    fn test_cob_adem_to_milnor(p: u32, max_degree: i32) {
+    fn test_cob_adem_to_milnor(#[case] p: u32, #[case] max_degree: i32) {
         let p = ValidPrime::new(p);
         let ev = SteenrodEvaluator::new(p);
         ev.compute_basis(max_degree);

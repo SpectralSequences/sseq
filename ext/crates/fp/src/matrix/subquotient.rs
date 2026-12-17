@@ -236,13 +236,15 @@ pub mod arbitrary {
 
 #[cfg(test)]
 mod tests {
-    use expect_test::expect;
     use proptest::prelude::*;
 
     use super::*;
 
     #[test]
+    #[cfg(feature = "odd-primes")]
     fn test_add_gen() {
+        use expect_test::expect;
+
         let p = ValidPrime::new(3);
 
         let mut sq = Subquotient::new(p, 5);

@@ -765,6 +765,7 @@ mod tests {
     /// Exercise an odd prime (`p = 3`), the regime where the product API's up-to-Koszul-sign caveat
     /// bites. We assert only the sign-robust fact that `a_0^2 != 0` (the `a_0`-Bockstein tower).
     #[test]
+    #[cfg(feature = "odd-primes")]
     fn test_odd_prime_products() {
         let res = Arc::new(construct_standard::<false, _, _>("S_3", None).unwrap());
         res.compute_through_stem(Bidegree::n_s(4, 4));
@@ -831,6 +832,7 @@ mod tests {
     /// A single generator with a coefficient other than one is a one-summand
     /// [`ResolutionHomomorphism::linear_combination`].
     #[test]
+    #[cfg(feature = "odd-primes")]
     fn test_class_product_map_scaled_generator() {
         let res = Arc::new(construct_standard::<false, _, _>("S_3", None).unwrap());
         let max = Bidegree::n_s(20, 6);

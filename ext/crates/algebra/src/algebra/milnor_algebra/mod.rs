@@ -514,7 +514,7 @@ mod tests {
     /// The two configurations that still need the table really do differ from `ppart_table`, so
     /// the exemption in `stores_basis_table` is not over-broad.
     #[rstest]
-    #[case(3, false)]
+    #[cfg_attr(feature = "odd-primes", case(3, false))]
     #[case(2, true)]
     fn basis_is_stored_when_it_must_be(#[case] p: u32, #[case] unstable: bool) {
         let algebra = MilnorAlgebra::new(ValidPrime::new(p), unstable);

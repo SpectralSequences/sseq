@@ -855,6 +855,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "odd-primes")]
     fn test_ppart_multiplier_3() {
         let r = PPart::from_slice(&[3, 4]);
         let s = PPart::from_slice(&[1, 4]);

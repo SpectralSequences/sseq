@@ -772,6 +772,7 @@ impl Matrix {
     ///
     /// # Example
     /// ```
+    /// # #[cfg(feature = "odd-primes")] {
     /// # use fp::prime::ValidPrime;
     /// let p = ValidPrime::new(3);
     /// # use fp::matrix::Matrix;
@@ -788,6 +789,7 @@ impl Matrix {
     ///
     /// let preimage = [vec![0, 1, 0], vec![0, 2, 2]];
     /// assert_eq!(qi.preimage(), &Matrix::from_vec(p, &preimage));
+    /// # }
     /// ```
     pub fn compute_quasi_inverse(
         &self,
@@ -816,6 +818,7 @@ impl Matrix {
     ///
     /// # Example
     /// ```
+    /// # #[cfg(feature = "odd-primes")] {
     /// # use fp::prime::ValidPrime;
     /// let p = ValidPrime::new(3);
     /// # use fp::matrix::Matrix;
@@ -834,6 +837,7 @@ impl Matrix {
     /// let image = [vec![1, 0, 2, 1, 1], vec![0, 1, 1, 0, 1]];
     /// assert_eq!(*computed_image, Matrix::from_vec(p, &image));
     /// assert_eq!(computed_image.pivots(), &vec![0, 1, -1, -1, -1]);
+    /// # }
     /// ```
     pub fn compute_image(&self, last_target_col: usize, first_source_col: usize) -> Subspace {
         let p = self.prime();
@@ -866,6 +870,7 @@ impl Matrix {
     ///
     /// # Example
     /// ```
+    /// # #[cfg(feature = "odd-primes")] {
     /// # use fp::prime::ValidPrime;
     /// let p = ValidPrime::new(3);
     /// # use fp::matrix::Matrix;
@@ -882,6 +887,7 @@ impl Matrix {
     ///
     /// let mut target = vec![0; 3];
     /// assert_eq!(ker.row(0).iter().collect::<Vec<u32>>(), vec![1, 1, 2]);
+    /// # }
     /// ```
     pub fn compute_kernel(&self, first_source_column: usize) -> Subspace {
         let p = self.prime();
@@ -1057,6 +1063,7 @@ impl Matrix {
     ///
     /// # Example
     /// ```
+    /// # #[cfg(feature = "odd-primes")] {
     /// # use fp::prime::ValidPrime;
     /// let p = ValidPrime::new(7);
     /// # use fp::matrix::Matrix;
@@ -1069,6 +1076,7 @@ impl Matrix {
     /// let desired_result = FpVector::from_slice(p, &vec![3, 5, 1]);
     /// m.apply(result.as_slice_mut(), 1, v.as_slice());
     /// assert_eq!(result, desired_result);
+    /// # }
     /// ```
     pub fn apply(&self, mut result: FpSliceMut, coeff: u32, input: FpSlice) {
         debug_assert_eq!(input.len(), self.rows());
