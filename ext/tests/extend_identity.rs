@@ -17,11 +17,11 @@ use sseq::coordinates::Bidegree;
 #[rstest]
 #[trace]
 #[case(("S_2", "adem"), 30)]
-#[case(("S_3", "adem"), 50)]
-#[case(("Calpha", "adem"), 50)]
+#[cfg_attr(feature = "odd-primes", case(("S_3", "adem"), 50))]
+#[cfg_attr(feature = "odd-primes", case(("Calpha", "adem"), 50))]
 #[case(("S_2", "milnor"), 30)]
-#[case(("S_3", "milnor"), 50)]
-#[case(("Calpha", "milnor"), 50)]
+#[cfg_attr(feature = "odd-primes", case(("S_3", "milnor"), 50))]
+#[cfg_attr(feature = "odd-primes", case(("Calpha", "milnor"), 50))]
 #[case(("tmf2", "milnor"), 40)]
 #[case((json!({
     "type":"finite dimensional module",
@@ -32,7 +32,7 @@ use sseq::coordinates::Bidegree;
     "adem"),
     30,
 )]
-#[case((json!({
+#[cfg_attr(feature = "odd-primes", case((json!({
     "type":"finite dimensional module",
         "p":5,
         "gens":{"x0":0,"x1":1,"x5":5,"x9":9},
@@ -40,7 +40,7 @@ use sseq::coordinates::Bidegree;
     }),
     "milnor"),
     50,
-)]
+))]
 fn extend_identity<T: TryInto<Config>>(#[case] config: T, #[case] max_degree: i32) {
     let config: Config = config.try_into().ok().unwrap();
     let resolution = Arc::new(construct(config, None).unwrap());

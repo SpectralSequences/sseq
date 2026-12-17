@@ -14,8 +14,8 @@ use sseq::coordinates::Bidegree;
 #[case("RP_inf", 30)]
 #[case("RP_-4_inf", 30)]
 #[case("Csigma", 30)]
-#[case("S_3", 30)]
-#[case("Calpha", 30)]
+#[cfg_attr(feature = "odd-primes", case("S_3", 30))]
+#[cfg_attr(feature = "odd-primes", case("Calpha", 30))]
 #[case("j", 30)]
 #[case("j_mod_2", 30)]
 #[case("ksp", 30)]
@@ -37,8 +37,8 @@ fn compare(#[case] module_name: &str, #[case] max_degree: i32) {
 #[case("RP4[4]", 30)]
 #[case("RP_inf[7]", 30)]
 #[case("Csigma[15]", 40)]
-#[case("S_3[10]", 50)]
-#[case("Calpha[15]", 50)]
+#[cfg_attr(feature = "odd-primes", case("S_3[10]", 50))]
+#[cfg_attr(feature = "odd-primes", case("Calpha[15]", 50))]
 fn compare_unstable(#[case] module_name: &str, #[case] max_degree: i32) {
     let max = Bidegree::s_t(max_degree, max_degree);
     let a = construct_standard::<true, _, _>((module_name, "adem"), None).unwrap();

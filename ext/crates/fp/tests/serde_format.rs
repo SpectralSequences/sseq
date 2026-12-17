@@ -239,6 +239,7 @@ fn fpvector_p2_three_limbs_json_format() {
 }
 
 #[test]
+#[cfg(feature = "odd-primes")]
 fn fpvector_p3_json_format() {
     let v = FpVector::from_slice(p(3), &[1, 2, 0, 2, 1]);
     let s = serde_json::to_string_pretty(&v).unwrap();
@@ -256,6 +257,7 @@ fn fpvector_p3_json_format() {
 }
 
 #[test]
+#[cfg(feature = "odd-primes")]
 fn fpvector_p5_json_format() {
     let v = FpVector::from_slice(p(5), &[4, 2, 0, 3]);
     let s = serde_json::to_string_pretty(&v).unwrap();

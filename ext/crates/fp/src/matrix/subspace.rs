@@ -223,6 +223,7 @@ impl Subspace {
     ///
     /// # Example
     /// ```
+    /// # #[cfg(feature = "odd-primes")] {
     /// # use fp::{prime::ValidPrime, matrix::{Matrix, Subspace}, vector::FpVector};
     /// let subspace = Subspace::from_matrix(Matrix::from_vec(
     ///     ValidPrime::new(3),
@@ -240,6 +241,7 @@ impl Subspace {
     /// assert_eq!(all_vectors.next(), Some(vec![2, 1, 2]));
     /// assert_eq!(all_vectors.next(), Some(vec![2, 2, 1]));
     /// assert_eq!(all_vectors.next(), None);
+    /// # }
     /// ```
     pub fn iter_all_vectors(&self) -> impl Iterator<Item = FpVector> + '_ {
         crate::prime::iter::combinations(self.prime(), self.dimension()).map(|combination| {
