@@ -52,10 +52,24 @@ impl<const N: usize> MultiDegreeGenerator<N> {
         self.idx
     }
 
-    pub fn into_element(self, p: ValidPrime, ambient: usize) -> MultiDegreeElement<N> {
+    pub fn into_element(self, p: ValidPrime, ambient: usize) -> MultiDegreeElement<'static, N> {
         let mut vec = FpVector::new(p, ambient);
         vec.set_entry(self.idx, 1);
         MultiDegreeElement::new(self.degree, vec)
+    }
+}
+
+/// With a single grading, basis elements are ordered by degree, then by index.
+impl PartialOrd for MultiDegreeGenerator<1> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// With a single grading, basis elements are ordered by degree, then by index.
+impl Ord for MultiDegreeGenerator<1> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.degree, self.idx).cmp(&(other.degree, other.idx))
     }
 }
 
@@ -84,10 +98,10 @@ impl<const N: usize> From<(MultiDegree<N>, usize)> for MultiDegreeGenerator<N> {
     }
 }
 
-impl<const N: usize> TryFrom<MultiDegreeElement<N>> for MultiDegreeGenerator<N> {
+impl<const N: usize> TryFrom<MultiDegreeElement<'_, N>> for MultiDegreeGenerator<N> {
     type Error = ();
 
-    fn try_from(value: MultiDegreeElement<N>) -> Result<Self, Self::Error> {
+    fn try_from(value: MultiDegreeElement<'_, N>) -> Result<Self, Self::Error> {
         if value.vec().iter().sum::<u32>() == 1 {
             let (idx, _) = value.vec().iter_nonzero().next().unwrap();
             Ok((value.degree(), idx).into())

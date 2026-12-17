@@ -95,6 +95,10 @@ impl<P: Prime> FieldInternal for Fp<P> {
         self.el((element % prime_limb) as u32)
     }
 
+    fn is_reduced_entry(self, raw: Limb) -> bool {
+        raw < self.characteristic().as_u32() as Limb
+    }
+
     fn bit_length(self) -> usize {
         let p = self.characteristic().as_u32() as u64;
         match p {
