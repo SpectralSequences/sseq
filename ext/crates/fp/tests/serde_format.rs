@@ -255,6 +255,21 @@ fn fpvector_p3_json_format() {
     .assert_eq(&s);
 }
 
+/// Bits outside the entries carry no data and are cleared; an entry that does not encode a field
+/// element is an error naming it.
+#[test]
+fn fpvector_deserialize_validates() {
+    let padded: FpVector =
+        serde_json::from_str(r#"{"fq":{"p":3},"len":1,"limbs":[9223372036854775809]}"#).unwrap();
+    assert_eq!(padded, FpVector::from_slice(p(3), &[1]));
+
+    let err = serde_json::from_str::<FpVector>(r#"{"fq":{"p":3},"len":2,"limbs":[3]}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("entry 0"), "{err}");
+    assert!(err.contains("does not encode a field element"), "{err}");
+}
+
 #[test]
 fn fpvector_p5_json_format() {
     let v = FpVector::from_slice(p(5), &[4, 2, 0, 3]);

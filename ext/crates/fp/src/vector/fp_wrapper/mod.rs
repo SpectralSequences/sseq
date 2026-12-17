@@ -558,6 +558,32 @@ mod equality_tests {
         }
     }
 
+    /// Bytes holding an entry that is not a field element are rejected, naming the entry, and
+    /// the vector read into is left zero.
+    #[cfg(feature = "odd-primes")]
+    #[test]
+    fn from_bytes_rejects_unreduced() {
+        let p = ValidPrime::new(3);
+        // Entry 5 (bits 15..18) holds 3.
+        let bytes = (3_u64 << 15).to_le_bytes();
+        let err = FpVector::from_bytes(p, 10, &mut &bytes[..]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("entry 5"), "{err}");
+
+        let mut v = FpVector::from_slice(p, &[1; 10]);
+        assert!(v.update_from_bytes(&mut &bytes[..]).is_err());
+        assert_eq!(v, FpVector::new(p, 10));
+    }
+
+    /// `from_raw_parts` trusts its limbs, checking them only in debug builds.
+    #[cfg(all(feature = "odd-primes", debug_assertions))]
+    #[test]
+    #[should_panic(expected = "unreduced entry")]
+    fn from_raw_parts_asserts_reduced() {
+        use crate::{field::Fp, vector::FqVector};
+        let _ = FqVector::from_raw_parts(Fp::new(ValidPrime::new(3)), 10, vec![3 << 15]);
+    }
+
     /// A read that fails partway still leaves zero padding in the limbs it filled.
     #[cfg(feature = "odd-primes")]
     #[test]
