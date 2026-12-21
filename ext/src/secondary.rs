@@ -34,6 +34,7 @@ pub use crate::{
 };
 use crate::{
     chain_complex::{ChainComplex, FreeChainComplex},
+    lift::{LiftError, LiftPrep, LiftRequest, Liftable, MultiLift},
     save::{SaveDirectory, SaveKind},
 };
 
@@ -524,9 +525,25 @@ pub trait SecondaryLift: Sync + Sized {
     /// `self.try_compute_homotopy_step(b).unwrap()`.
     #[tracing::instrument(skip(self), fields(%b))]
     fn try_compute_homotopy_step(&self, b: Bidegree) -> anyhow::Result<std::ops::Range<i32>> {
+        let target_b = b - self.shift() - Bidegree::s_t(0, 1);
+        self.prepare_homotopy_step(b)
+            .solve(&*self.target(), target_b)
+    }
+
+    /// The part of a homotopy step *before* the quasi-inverse solve at `target_b = b - shift -
+    /// (0, 1)`. Resolves the cases that need no quasi-inverse (already computed, or loaded from the
+    /// save store) itself, returning [`LiftPrep::Done`]; otherwise it returns
+    /// [`LiftPrep::NeedsLift`] with the intermediates to lift, whose `finish` verifies the lift (at
+    /// the bottom non-trivial row), persists the homotopy, deletes the consumed intermediate files
+    /// and registers the generators. `finish` fails when the input does not lift to a secondary
+    /// homotopy.
+    ///
+    /// Assumes the intermediates have already been computed (via
+    /// [`compute_intermediates`](Self::compute_intermediates)).
+    fn prepare_homotopy_step(&self, b: Bidegree) -> LiftPrep<'_> {
         let homotopy = &self.homotopies()[b.s()];
         if homotopy.homotopies.next_degree() > b.t() {
-            return Ok(b.t()..b.t() + 1);
+            return LiftPrep::Done(b.t()..b.t() + 1);
         }
         let p = self.prime();
         let shift = self.shift();
@@ -546,9 +563,11 @@ pub trait SecondaryLift: Sync + Sized {
             for _ in 0..num_gens {
                 results.push(FpVector::from_bytes(p, target_dim, &mut cursor).unwrap());
             }
-            return Ok(self.homotopies()[b.s()]
-                .homotopies
-                .add_generators_from_rows_ooo(b.t(), results));
+            return LiftPrep::Done(
+                self.homotopies()[b.s()]
+                    .homotopies
+                    .add_generators_from_rows_ooo(b.t(), results),
+            );
         }
 
         let tracing_span = tracing::Span::current();
@@ -568,67 +587,92 @@ pub trait SecondaryLift: Sync + Sized {
             v
         };
 
-        let mut intermediates: Vec<FpVector> = (0..num_gens)
-            .into_maybe_par_iter()
-            .map(get_intermediate)
-            .collect();
+        let intermediates: Vec<FpVector> =
+            crate::utils::parallel::guarded_map(num_gens, get_intermediate);
 
-        let mut results = vec![FpVector::new(p, target_dim); num_gens];
+        // The lift-validity check needs the intermediates as they are *before* the solve, but
+        // they are moved out to be lifted, so keep a copy where that check runs.
+        let presolve_intermediates = (b.s() == shift.s() + 1).then(|| intermediates.clone());
 
-        anyhow::ensure!(
-            target.apply_quasi_inverse(&mut results, target_b, &intermediates,),
-            "secondary: failed to apply quasi-inverse at {b}; the input likely does not lift"
-        );
+        LiftPrep::NeedsLift(LiftRequest {
+            inputs: intermediates,
+            finish: Box::new(move |results| {
+                if let Some(mut check) = presolve_intermediates {
+                    // Check that we indeed had a lift.
+                    let d = target.differential(target_b.s());
+                    for (src, tgt) in std::iter::zip(results, &mut check) {
+                        d.apply(tgt.as_slice_mut(), p - 1, target_b.t(), src.as_slice());
+                        anyhow::ensure!(
+                            tgt.is_zero(),
+                            "secondary: Failed to lift at {b}. This likely indicates an invalid \
+                             input."
+                        );
+                    }
+                }
 
-        if b.s() == shift.s() + 1 {
-            // Check that we indeed had a lift
-            let d = target.differential(target_b.s());
-            for (src, tgt) in std::iter::zip(&results, &mut intermediates) {
-                d.apply(tgt.as_slice_mut(), p - 1, target_b.t(), src.as_slice());
-                anyhow::ensure!(
-                    tgt.is_zero(),
-                    "secondary: Failed to lift at {b}. This likely indicates an invalid input."
-                );
-            }
-        }
+                if let Some(store) = self.save_dir().store() {
+                    let mut buf = Vec::new();
+                    for row in results {
+                        row.to_bytes(&mut buf).unwrap();
+                    }
+                    store.write(SaveKind::SecondaryHomotopy, b, &buf).unwrap();
 
-        if let Some(store) = self.save_dir().store() {
-            let mut buf = Vec::new();
-            for row in &results {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store.write(SaveKind::SecondaryHomotopy, b, &buf).unwrap();
+                    for i in 0..num_gens {
+                        store
+                            .delete(
+                                SaveKind::SecondaryIntermediate,
+                                BidegreeGenerator::new(b, i),
+                            )
+                            .unwrap();
+                    }
+                }
 
-            for i in 0..num_gens {
-                store
-                    .delete(
-                        SaveKind::SecondaryIntermediate,
-                        BidegreeGenerator::new(b, i),
-                    )
-                    .unwrap();
-            }
-        }
+                Ok(self.homotopies()[b.s()]
+                    .homotopies
+                    .add_generators_from_rows_ooo(b.t(), results.to_vec()))
+            }),
+        })
+    }
 
-        Ok(homotopy
-            .homotopies
-            .add_generators_from_rows_ooo(b.t(), results))
+    /// Seed the zero homotopy at the bottom row `s = shift.s()`. The homotopies there are just zero;
+    /// every higher row is lifted from these.
+    fn seed_zero_homotopy(&self) {
+        let shift = self.shift();
+        let h = &self.homotopies()[shift.s()];
+        h.homotopies.extend_by_zero(h.composites.max_degree());
     }
 
     #[tracing::instrument(skip(self))]
     fn compute_homotopies(&self) {
         let shift = self.shift();
 
-        // When s = shift_s, the homotopies are just zero
-        {
-            let h = &self.homotopies()[shift.s()];
-            h.homotopies.extend_by_zero(h.composites.max_degree());
-        }
+        self.seed_zero_homotopy();
 
         let min_t = self.homotopies()[shift.s()].homotopies.min_degree();
         let s_range = self.homotopies().range();
         let min = Bidegree::s_t(s_range.start + 1, min_t);
         let max = self.max().restrict(s_range.end);
         sseq::coordinates::iter_s_t(&|b| self.compute_homotopy_step(b), min, max);
+    }
+
+    /// Everything [`extend_all`](Self::extend_all) does *except* the final homotopy lift
+    /// ([`compute_homotopies`](Self::compute_homotopies)): initialize the homotopies, compute the
+    /// composites and intermediates, and seed the zero row. None of this consumes the target's
+    /// quasi-inverse. After calling this on each of several secondary lifts sharing a target, their
+    /// homotopy lifts can be batched together through
+    /// [`MultiLift`] (see
+    /// [`batch_extend_secondary`]).
+    fn prepare_homotopies(&self) {
+        self.initialize_homotopies();
+        // A lift with no room to extend (its underlying reaches only its own shift filtration) has
+        // no secondary homotopies to compute — the zero row itself is out of range. Skip it; the
+        // [`SecondaryLiftable`] wrapper likewise finds no in-range step to drive.
+        if !self.homotopies().range().contains(&self.shift().s()) {
+            return;
+        }
+        self.compute_composites();
+        self.compute_intermediates();
+        self.seed_zero_homotopy();
     }
 
     #[tracing::instrument(skip(self))]
@@ -638,6 +682,83 @@ pub trait SecondaryLift: Sync + Sized {
         self.compute_intermediates();
         self.compute_homotopies();
     }
+}
+
+/// A [`Liftable`] view of a secondary lift, so its homotopy solve can be driven by [`MultiLift`]
+/// alongside other secondary lifts that share the same target complex.
+///
+/// The bidegree `b` that [`Liftable::prepare`] receives is the *target* bidegree where the
+/// quasi-inverse is taken; the secondary homotopy step it drives is at `b + shift + (0, 1)`.
+struct SecondaryLiftable<T>(Arc<T>);
+
+impl<T> Liftable for SecondaryLiftable<T>
+where
+    T: SecondaryLift + Send + Sync + 'static,
+{
+    fn prepare(&self, b: Bidegree) -> Option<LiftRequest<'_>> {
+        let lift = &*self.0;
+        let shift = lift.shift();
+        // The homotopy source bidegree whose quasi-inverse solve happens at `b`.
+        let source = Bidegree::s_t(b.s() + shift.s(), b.t() + shift.t() + 1);
+
+        // Row `shift.s()` is the separately-seeded zero homotopy; outside the computed range there
+        // is nothing to lift. These guards keep the indexing below in bounds and stop `MultiLift`
+        // (which sweeps the whole target plane) from driving steps past what this lift covers.
+        let max = lift.max();
+        if source.s() < shift.s() + 1 || source.s() >= max.s() || source.t() >= max.t(source.s()) {
+            return None;
+        }
+
+        lift.prepare_homotopy_step(source).into_request()
+    }
+
+    fn lifts_through(&self, target: &dyn std::any::Any) -> bool {
+        target
+            .downcast_ref::<T::Target>()
+            .is_some_and(|target| std::ptr::eq(target, &*self.0.target()))
+    }
+}
+
+/// Extend several secondary lifts that share one target complex together, batching the target's
+/// quasi-inverse solve at each bidegree via [`MultiLift`] — the secondary analogue of
+/// [`ExtModule::extend_all_products`](crate::ext_algebra::ExtModule::extend_all_products).
+///
+/// Each lift's composites and intermediates (which do not touch the shared quasi-inverse) are
+/// computed first via [`SecondaryLift::prepare_homotopies`]; only the homotopy solve is batched, so
+/// with quasi-inverses recomputed on demand the target's quasi-inverse at each bidegree is solved
+/// once and shared across all the lifts rather than once per lift.
+///
+/// All `lifts` must lift through `target` (i.e. `lift.target()` is `target` for each).
+///
+/// # Errors
+///
+/// If the target cannot lift at some bidegree; see [`LiftError`].
+pub fn batch_extend_secondary<T>(
+    target: Arc<T::Target>,
+    lifts: Vec<Arc<T>>,
+) -> Result<(), LiftError>
+where
+    T: SecondaryLift + Send + Sync + 'static,
+{
+    if lifts.is_empty() {
+        return Ok(());
+    }
+    // `MultiLift::new` enforces the shared-target contract, but only after `prepare_homotopies`
+    // would have run its side effects, so check it up front here.
+    for lift in &lifts {
+        assert!(
+            Arc::ptr_eq(&target, &lift.target()),
+            "batch_extend_secondary: every lift must share the supplied target"
+        );
+    }
+    for lift in &lifts {
+        lift.prepare_homotopies();
+    }
+    let liftables: Vec<Arc<dyn Liftable>> = lifts
+        .into_iter()
+        .map(|l| Arc::new(SecondaryLiftable(l)) as Arc<dyn Liftable>)
+        .collect();
+    MultiLift::new(target, liftables).extend_all()
 }
 
 #[cfg(test)]
@@ -719,5 +840,35 @@ mod tests {
         let result = lift.try_compute_homotopy_step(failing);
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("Failed to lift"));
+    }
+
+    /// Driving a secondary resolution through [`batch_extend_secondary`] (i.e. via [`MultiLift`])
+    /// must produce exactly the same homotopies — and hence the same $d_2$ — as the native
+    /// single-lift [`SecondaryLift::extend_all`]. This pins the [`SecondaryLiftable`] wrapper and its
+    /// bidegree mapping against the reference path.
+    #[test]
+    fn batched_matches_native_d2() {
+        let res = Arc::new(crate::utils::construct_standard::<false, _, _>("S_2", None).unwrap());
+        res.compute_through_stem(Bidegree::n_s(16, 6));
+
+        let native = SecondaryResolution::new(Arc::clone(&res));
+        native.extend_all();
+
+        let batched = Arc::new(SecondaryResolution::new(Arc::clone(&res)));
+        batch_extend_secondary(Arc::clone(&res), vec![Arc::clone(&batched)]).unwrap();
+
+        // Compare the d2-defining matrix `homotopy(s + 2).hom_k(t)` at every stem where it is
+        // defined; equality across the plane means the two homotopies agree.
+        let mut compared = 0;
+        for b in res.iter_stem() {
+            if !(b.t() > 0 && res.has_computed_bidegree(b + Bidegree::n_s(-1, 2))) {
+                continue;
+            }
+            let native_m = native.homotopy(b.s() + 2).homotopies.hom_k(b.t());
+            let batched_m = batched.homotopy(b.s() + 2).homotopies.hom_k(b.t());
+            assert_eq!(native_m, batched_m, "d2 matrices differ at {b}");
+            compared += 1;
+        }
+        assert!(compared > 0, "expected to compare some d2 matrices");
     }
 }

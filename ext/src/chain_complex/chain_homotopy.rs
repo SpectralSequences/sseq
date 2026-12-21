@@ -5,12 +5,12 @@ use algebra::module::{
     homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
 };
 use fp::{prime::ValidPrime, vector::FpVector};
-use maybe_rayon::prelude::*;
 use once::OnceBiVec;
 use sseq::coordinates::{Bidegree, BidegreeRange};
 
 use crate::{
     chain_complex::{ChainComplex, FreeChainComplex},
+    lift::{LiftPrep, LiftRequest, Liftable},
     resolution_homomorphism::ResolutionHomomorphism,
     save::{SaveDirectory, SaveKind},
 };
@@ -152,12 +152,23 @@ impl<
     }
 
     fn extend_step(&self, source: Bidegree) -> std::ops::Range<i32> {
+        let target = source + Bidegree::s_t(1, 0) - self.shift();
+        self.prepare_step(source)
+            .solve(&*self.right.target, target)
+            .unwrap_or_else(|e| panic!("{e:#}"))
+    }
+
+    /// The part of a homotopy step *before* the quasi-inverse solve. Resolves the cases that need
+    /// no quasi-inverse (already computed, zero, or loaded from the save store) itself, returning
+    /// [`LiftPrep::Done`]; otherwise returns [`LiftPrep::NeedsLift`] with the vectors to lift at
+    /// `target = source + (1, 0) - shift`, whose `finish` persists and registers the lifts.
+    fn prepare_step(&self, source: Bidegree) -> LiftPrep<'_> {
         let p = self.prime();
         let shift = self.shift();
         let target = source + Bidegree::s_t(1, 0) - shift;
 
         if self.homotopies[source.s()].next_degree() > source.t() {
-            return source.t()..source.t() + 1;
+            return LiftPrep::Done(source.t()..source.t() + 1);
         }
 
         let num_gens = self
@@ -174,7 +185,9 @@ impl<
         // these values.
         if target.s() == 0 || target_dim == 0 || num_gens == 0 {
             let outputs = vec![FpVector::new(p, target_dim); num_gens];
-            return self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs);
+            return LiftPrep::Done(
+                self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs),
+            );
         }
 
         if let Some(store) = self.save_dir.store()
@@ -185,10 +198,10 @@ impl<
             for _ in 0..num_gens {
                 outputs.push(FpVector::from_bytes(p, target_dim, &mut cursor).unwrap());
             }
-            return self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs);
+            return LiftPrep::Done(
+                self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs),
+            );
         }
-
-        let mut outputs = vec![FpVector::new(p, target_dim); num_gens];
 
         let f = |i| {
             let mut scratch = FpVector::new(
@@ -250,23 +263,22 @@ impl<
             scratch
         };
 
-        let scratches: Vec<FpVector> = (0..num_gens).into_maybe_par_iter().map(f).collect();
+        let scratches: Vec<FpVector> = crate::utils::parallel::guarded_map(num_gens, f);
 
-        assert!(U::apply_quasi_inverse(
-            &*self.right.target,
-            &mut outputs,
-            target,
-            &scratches,
-        ));
-
-        if let Some(store) = self.save_dir.store() {
-            let mut buf = Vec::new();
-            for row in &outputs {
-                row.to_bytes(&mut buf).unwrap();
-            }
-            store.write(SaveKind::ChainHomotopy, source, &buf).unwrap();
-        }
-        self.homotopies[source.s()].add_generators_from_rows_ooo(source.t(), outputs)
+        LiftPrep::NeedsLift(LiftRequest {
+            inputs: scratches,
+            finish: Box::new(move |outputs| {
+                if let Some(store) = self.save_dir.store() {
+                    let mut buf = Vec::new();
+                    for row in outputs {
+                        row.to_bytes(&mut buf).unwrap();
+                    }
+                    store.write(SaveKind::ChainHomotopy, source, &buf).unwrap();
+                }
+                Ok(self.homotopies[source.s()]
+                    .add_generators_from_rows_ooo(source.t(), outputs.to_vec()))
+            }),
+        })
     }
 
     pub fn homotopy(&self, source_s: i32) -> Arc<FreeModuleHomomorphism<U::Module>> {
@@ -275,6 +287,35 @@ impl<
 
     pub fn save_dir(&self) -> &SaveDirectory {
         &self.save_dir
+    }
+}
+
+impl<
+    S: FreeChainComplex + Send + Sync + 'static,
+    T: FreeChainComplex<Algebra = S::Algebra> + Send + Sync + 'static,
+    U: ChainComplex<Algebra = S::Algebra> + Send + Sync + 'static,
+> Liftable for ChainHomotopy<S, T, U>
+{
+    fn prepare(&self, b: Bidegree) -> Option<LiftRequest<'_>> {
+        // `b` is the target bidegree where the quasi-inverse is taken; recover the source step.
+        let shift = self.shift();
+        let source = b + shift - Bidegree::s_t(1, 0);
+        // Below the bottom homotopy row, or out of the source/target computed range: no work here.
+        // (The zero row `target.s() == 0` is *not* skipped — `prepare_step` finishes it itself.)
+        if source.s() < shift.s() - 1 || !self.left.source.has_computed_bidegree(source) {
+            return None;
+        }
+        if b.s() >= 1 && !self.right.target.has_computed_bidegree(b) {
+            return None;
+        }
+        self.initialize_homotopies(source.s() + 1);
+        self.prepare_step(source).into_request()
+    }
+
+    fn lifts_through(&self, target: &dyn std::any::Any) -> bool {
+        target
+            .downcast_ref::<U>()
+            .is_some_and(|target| std::ptr::eq(target, &*self.right.target))
     }
 }
 
