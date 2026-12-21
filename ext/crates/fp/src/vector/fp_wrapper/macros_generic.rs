@@ -29,6 +29,7 @@ macro_rules! dispatch_vector_inner {
     // other is a type, but marking it as a :ty instead of :tt means we cannot use it to access its
     // enum variants.
     ($vis:vis fn $method:ident $helper_method:ident(&self, other: &$other:tt $(, $arg:ident: $ty:ty )* ) $(-> $ret:ty)?) => {
+        #[inline]
         $vis fn $method(&self, other: &$other, $($arg: $ty),* ) $(-> $ret)* {
             match (self, other) {
                 (Self::_2(x), $other::_2(y)) => x.$helper_method(y, $($arg),*),
@@ -44,6 +45,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&mut self, other: &$other:tt $(, $arg:ident: $ty:ty )* ) $(-> $ret:ty)?) => {
         #[allow(unused_parens)]
+        #[inline]
         $vis fn $method(&mut self, other: &$other, $($arg: $ty),* ) $(-> $ret)* {
             match (self, other) {
                 (Self::_2(x), $other::_2(y)) => x.$helper_method(y, $($arg),*),
@@ -58,6 +60,7 @@ macro_rules! dispatch_vector_inner {
         }
     };
     ($vis:vis fn $method:ident $helper_method:ident(&mut self, other: $other:tt $(, $arg:ident: $ty:ty )* ) $(-> $ret:ty)?) => {
+        #[inline]
         $vis fn $method(&mut self, other: $other, $($arg: $ty),* ) $(-> $ret)* {
             match (self, other) {
                 (Self::_2(x), $other::_2(y)) => x.$helper_method(y, $($arg),*),
@@ -73,6 +76,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&mut self $(, $arg:ident: $ty:ty )*, @left: $other1:tt, right: $other2:tt ) $(-> $ret:ty)?) => {
         #[allow(unused_parens)]
+        #[inline]
         $vis fn $method(&mut self, $($arg: $ty),* , left: $other1, right: $other2 ) $(-> $ret)* {
             match (self, left, right) {
                 (Self::_2(x), $other1::_2(y), $other2::_2(z)) => x.$helper_method($($arg),*, y, z),
@@ -88,6 +92,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&mut self $(, $arg:ident: $ty:ty )* ) -> (dispatch $ret:path)) => {
         #[must_use]
+        #[inline]
         $vis fn $method(&mut self, $($arg: $ty),* ) -> $ret {
             match self {
                 Self::_2(x) => <$ret>::_2(x.$helper_method($($arg),*)),
@@ -100,6 +105,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&self $(, $arg:ident: $ty:ty )* ) -> (dispatch $ret:path)) => {
         #[must_use]
+        #[inline]
         $vis fn $method(&self, $($arg: $ty),* ) -> $ret {
             match self {
                 Self::_2(x) => <$ret>::_2(x.$helper_method($($arg),*)),
@@ -112,6 +118,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(self $(, $arg:ident: $ty:ty )* ) -> (dispatch $ret:path)) => {
         #[must_use]
+        #[inline]
         $vis fn $method(self, $($arg: $ty),* ) -> $ret {
             match self {
                 Self::_2(x) => <$ret>::_2(x.$helper_method($($arg),*)),
@@ -124,6 +131,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&mut self $(, $arg:ident: $ty:ty )* ) $(-> $ret:ty)?) => {
         #[allow(unused_parens)]
+        #[inline]
         $vis fn $method(&mut self, $($arg: $ty),* ) $(-> $ret)* {
             match self {
                 Self::_2(x) => x.$helper_method($($arg),*),
@@ -136,6 +144,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(&self $(, $arg:ident: $ty:ty )* ) $(-> $ret:ty)?) => {
         #[allow(unused_parens)]
+        #[inline]
         $vis fn $method(&self, $($arg: $ty),* ) $(-> $ret)* {
             match self {
                 Self::_2(x) => x.$helper_method($($arg),*),
@@ -148,6 +157,7 @@ macro_rules! dispatch_vector_inner {
     };
     ($vis:vis fn $method:ident $helper_method:ident(self $(, $arg:ident: $ty:ty )* ) $(-> $ret:ty)?) => {
         #[allow(unused_parens)]
+        #[inline]
         $vis fn $method(self, $($arg: $ty),* ) $(-> $ret)* {
             match self {
                 Self::_2(x) => x.$helper_method($($arg),*),
