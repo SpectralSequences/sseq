@@ -1,4 +1,7 @@
-use crate::algebra::Algebra;
+use crate::{algebra::Algebra, element::AlgebraBasisElement};
+
+/// A term $x_{(1)} \otimes x_{(2)}$ of a coproduct, as its two basis elements.
+pub type CoproductTerm = (AlgebraBasisElement, AlgebraBasisElement);
 
 /// An [`Algebra`] equipped with a coproduct operation that makes it into a
 /// bialgebra.
@@ -11,7 +14,7 @@ pub trait Bialgebra: Algebra {
     /// The return value is a list of these pairs of basis elements.
     ///
     /// `x` must have been returned by [`Bialgebra::decompose()`].
-    fn coproduct(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize, i32, usize)>;
+    fn coproduct(&self, x: AlgebraBasisElement) -> Vec<CoproductTerm>;
 
     /// Decomposes an element of the algebra into a product of elements, each of
     /// which we can compute a coproduct on efficiently.
@@ -24,5 +27,5 @@ pub trait Bialgebra: Algebra {
     /// This API is motivated by the fact that, in the admissible basis for the Adem algebra,
     /// an element naturally decomposes into a product of Steenrod squares, each of which has an
     /// easy coproduct formula.
-    fn decompose(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize)>;
+    fn decompose(&self, x: AlgebraBasisElement) -> Vec<AlgebraBasisElement>;
 }

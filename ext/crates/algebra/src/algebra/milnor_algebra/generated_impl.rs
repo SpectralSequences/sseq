@@ -4,14 +4,17 @@ use fp::{
 };
 
 use super::{MilnorAlgebraInner, MilnorBasisElement, MilnorShape, PPart, PPartEntry};
-use crate::algebra::{Algebra, GeneratedAlgebra, combinatorics};
+use crate::{
+    algebra::{Algebra, GeneratedAlgebra, combinatorics},
+    element::AlgebraBasisElement,
+};
 
 impl<F: MilnorShape> GeneratedAlgebra for MilnorAlgebraInner<F> {
-    fn generator_to_string(&self, degree: i32, idx: usize) -> String {
-        F::generator_to_string(self, degree, idx)
+    fn generator_to_string(&self, b: AlgebraBasisElement) -> String {
+        F::generator_to_string(self, b)
     }
 
-    fn generators(&self, degree: i32) -> Vec<usize> {
+    fn generators(&self, degree: i32) -> Vec<AlgebraBasisElement> {
         if degree <= 0 {
             return vec![];
         } else if degree == 1 {
@@ -21,7 +24,7 @@ impl<F: MilnorShape> GeneratedAlgebra for MilnorAlgebraInner<F> {
             return if self.dimension(1) == 0 {
                 vec![]
             } else {
-                vec![0]
+                vec![AlgebraBasisElement::new(1, 0)]
             };
         }
         F::generators(self, degree)
@@ -29,22 +32,25 @@ impl<F: MilnorShape> GeneratedAlgebra for MilnorAlgebraInner<F> {
 
     fn decompose_basis_element(
         &self,
-        degree: i32,
-        idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))> {
-        let basis = self.basis_element_from_index(degree, idx);
+        b: AlgebraBasisElement,
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)> {
+        let basis = self.basis_element_from_index(b);
         // If qpart = 0, return self
         if basis.q_part == 0 {
-            self.decompose_basis_element_ppart(degree, idx)
+            self.decompose_basis_element_ppart(b.degree(), b.idx())
         } else {
-            self.decompose_basis_element_qpart(degree, idx)
+            self.decompose_basis_element_qpart(b.degree(), b.idx())
         }
     }
 
-    fn generating_relations(&self, degree: i32) -> Vec<Vec<(u32, (i32, usize), (i32, usize))>> {
+    fn generating_relations(
+        &self,
+        degree: i32,
+    ) -> Vec<Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)>> {
         if F::HAS_EXTERIOR && degree == 2 {
             // beta^2 = 0 is an edge case
-            return vec![vec![(1, (1, 0), (1, 0))]];
+            let beta = AlgebraBasisElement::new(1, 0);
+            return vec![vec![(1, beta, beta)]];
         }
         let p = self.prime();
         let inadmissible_pairs =
@@ -54,13 +60,9 @@ impl<F: MilnorShape> GeneratedAlgebra for MilnorAlgebraInner<F> {
             let mut relation = Vec::new();
             // Adem relation. Sometimes these don't exist because of profiles. Then just ignore it.
             (|| {
-                let (first_degree, first_index) = self.try_beps_pn(0, x)?;
-                let (second_degree, second_index) = self.try_beps_pn(b, y)?;
-                relation.push((
-                    p - 1,
-                    (first_degree, first_index),
-                    (second_degree, second_index),
-                ));
+                let first = self.try_beps_pn(0, x)?;
+                let second = self.try_beps_pn(b, y)?;
+                relation.push((p - 1, first, second));
                 for e1 in 0..=b {
                     let e2 = b - e1;
                     // e1 and e2 determine where a bockstein shows up.
@@ -73,7 +75,11 @@ impl<F: MilnorShape> GeneratedAlgebra for MilnorAlgebraInner<F> {
                             continue;
                         }
                         if j == 0 {
-                            relation.push((c, self.try_beps_pn(e1, x + y)?, (e2 as i32, 0)));
+                            relation.push((
+                                c,
+                                self.try_beps_pn(e1, x + y)?,
+                                AlgebraBasisElement::new(e2 as i32, 0),
+                            ));
                             continue;
                         }
                         let first_sq = self.try_beps_pn(e1, x + y - j)?;
@@ -94,8 +100,8 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         &self,
         degree: i32,
         idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))> {
-        let basis = self.basis_element_from_index(degree, idx);
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)> {
+        let basis = self.basis_element_from_index(AlgebraBasisElement::new(degree, idx));
         // Look for left-most non-zero qpart
         let i = basis.q_part.trailing_zeros();
         // If the basis element is just Q_{k+1}, we decompose Q_{k+1} = P(p^k) Q_k - Q_k P(p^k).
@@ -120,10 +126,9 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
                 })
                 .to_owned();
 
-            vec![
-                (1, (p_degree, p_idx), (q_degree, q_idx)),
-                (self.prime() - 1, (q_degree, q_idx), (p_degree, p_idx)),
-            ]
+            let p_elt = AlgebraBasisElement::new(p_degree, p_idx);
+            let q_elt = AlgebraBasisElement::new(q_degree, q_idx);
+            vec![(1, p_elt, q_elt), (self.prime() - 1, q_elt, p_elt)]
         } else {
             // Otherwise, separate out the first Q_k.
             let first_degree = combinatorics::tau_degrees(self.prime())[i as usize];
@@ -141,7 +146,11 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
                 degree: second_degree,
             });
 
-            vec![(1, (first_degree, first_idx), (second_degree, second_idx))]
+            vec![(
+                1,
+                AlgebraBasisElement::new(first_degree, first_idx),
+                AlgebraBasisElement::new(second_degree, second_idx),
+            )]
         }
     }
 
@@ -149,7 +158,7 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         &self,
         degree: i32,
         idx: usize,
-    ) -> Vec<(u32, (i32, usize), (i32, usize))> {
+    ) -> Vec<(u32, AlgebraBasisElement, AlgebraBasisElement)> {
         let p = self.prime();
 
         // We define an ordering on the p parts as follows: we order each entry in reverse, and
@@ -168,7 +177,7 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
         out_vec.set_entry(idx, p - 1);
 
         while let Some((idx, c)) = out_vec.iter_nonzero().next() {
-            let b = self.basis_element_from_index(degree, idx);
+            let b = self.basis_element_from_index(AlgebraBasisElement::new(degree, idx));
             let len = b.p_part.len();
 
             if b.p_part.truncate(len - 1).is_empty() {
@@ -179,7 +188,11 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
                 // This is a power of p
                 if m == 1 {
                     if len == 1 || !self.profile.is_an(F::HAS_EXTERIOR) {
-                        buffer.extend([(p - c, (degree, idx), (0, 0))]);
+                        buffer.extend([(
+                            p - c,
+                            AlgebraBasisElement::new(degree, idx),
+                            AlgebraBasisElement::new(0, 0),
+                        )]);
                     } else {
                         // Write this as [P(p^(len + k - 1)), P(0, .., 0, P^k)] plus higher order
                         // terms.
@@ -203,10 +216,9 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
                             p_part: r_p_part,
                             degree: r_degree,
                         });
-                        buffer.extend(vec![
-                            (p - c, (l_degree, l_index), (r_degree, r_index)),
-                            (c, (r_degree, r_index), (l_degree, l_index)),
-                        ])
+                        let l = AlgebraBasisElement::new(l_degree, l_index);
+                        let r = AlgebraBasisElement::new(r_degree, r_index);
+                        buffer.extend(vec![(p - c, l, r), (c, r, l)])
                     }
                 } else {
                     // This is not a power of p. Just subtract the lowest power of p.
@@ -223,11 +235,13 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
 
                     elt.p_part.set(len - 1, pk);
                     elt.degree = entry_deg * pk as i32;
-                    let first = (elt.degree, self.basis_element_to_index(&elt));
+                    let first =
+                        AlgebraBasisElement::new(elt.degree, self.basis_element_to_index(&elt));
 
                     elt.p_part.set(len - 1, rem_entry);
                     elt.degree = entry_deg * rem_entry as i32;
-                    let second = (elt.degree, self.basis_element_to_index(&elt));
+                    let second =
+                        AlgebraBasisElement::new(elt.degree, self.basis_element_to_index(&elt));
 
                     let coef =
                         p - fp::prime::inverse(p, PPartEntry::binomial(p, pk + rem_entry, pk));
@@ -243,22 +257,16 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
                     degree: last_deg,
                 };
                 elt.p_part.set(len - 1, last_entry);
-                let first = (elt.degree, self.basis_element_to_index(&elt));
+                let first = AlgebraBasisElement::new(elt.degree, self.basis_element_to_index(&elt));
 
                 elt.degree = degree - last_deg;
                 elt.p_part = b.p_part.truncate(len - 1);
-                let second = (elt.degree, self.basis_element_to_index(&elt));
+                let second =
+                    AlgebraBasisElement::new(elt.degree, self.basis_element_to_index(&elt));
                 buffer.extend([(p - c, first, second)]);
             };
-            for (c, first, second) in &buffer {
-                self.multiply_basis_elements(
-                    out_vec.as_slice_mut(),
-                    *c,
-                    first.0,
-                    first.1,
-                    second.0,
-                    second.1,
-                );
+            for &(c, first, second) in &buffer {
+                self.multiply_basis_elements(out_vec.as_slice_mut(), c, first, second);
             }
             result.extend(&buffer);
             buffer.clear();
@@ -275,7 +283,10 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::algebra::milnor_algebra::{MilnorAlgebra, MilnorProfile};
+    use crate::{
+        algebra::milnor_algebra::{MilnorAlgebra, MilnorProfile},
+        element::AlgebraElement,
+    };
 
     #[rstest]
     #[trace]
@@ -300,34 +311,27 @@ mod tests {
             // println!("i : {}, gens : {:?}", i, gens);
             let mut out_vec = FpVector::new(p, dim);
             for j in 0..dim {
-                if gens.contains(&j) {
+                if gens.contains(&AlgebraBasisElement::new(i, j)) {
                     continue;
                 }
-                for (coeff, (first_degree, first_idx), (second_degree, second_idx)) in
-                    algebra.decompose_basis_element(i, j)
+                for (coeff, op_1, op_2) in
+                    algebra.decompose_basis_element(AlgebraBasisElement::new(i, j))
                 {
-                    // print!("{} * {} * {}  +  ", coeff, algebra.basis_element_to_string(first_degree,first_idx), algebra.basis_element_to_string(second_degree, second_idx));
-                    algebra.multiply_basis_elements(
-                        out_vec.as_slice_mut(),
-                        coeff,
-                        first_degree,
-                        first_idx,
-                        second_degree,
-                        second_idx,
-                    );
+                    // print!("{} * {} * {}  +  ", coeff, algebra.basis_element_to_string(op_1), algebra.basis_element_to_string(op_2));
+                    algebra.multiply_basis_elements(out_vec.as_slice_mut(), coeff, op_1, op_2);
                 }
                 assert!(
                     out_vec.entry(j) == 1,
                     "{} != {}",
-                    algebra.basis_element_to_string(i, j),
-                    algebra.element_to_string(i, out_vec.as_slice())
+                    algebra.basis_element_to_string(AlgebraBasisElement::new(i, j)),
+                    algebra.element_to_string(AlgebraElement::new(i, out_vec.as_slice()))
                 );
                 out_vec.set_entry(j, 0);
                 assert!(
                     out_vec.is_zero(),
                     "\n{} != {}",
-                    algebra.basis_element_to_string(i, j),
-                    algebra.element_to_string(i, out_vec.as_slice())
+                    algebra.basis_element_to_string(AlgebraBasisElement::new(i, j)),
+                    algebra.element_to_string(AlgebraElement::new(i, out_vec.as_slice()))
                 );
             }
         }
@@ -367,25 +371,23 @@ mod tests {
             let relations = algebra.generating_relations(i);
             println!("{relations:?}");
             for relation in relations {
-                for (coeff, (deg_1, idx_1), (deg_2, idx_2)) in &relation {
+                for (coeff, op_1, op_2) in &relation {
                     algebra.multiply_basis_elements(
                         output_vec.as_slice_mut(),
                         *coeff,
-                        *deg_1,
-                        *idx_1,
-                        *deg_2,
-                        *idx_2,
+                        *op_1,
+                        *op_2,
                     );
                 }
                 if !output_vec.is_zero() {
                     let mut relation_string = String::new();
-                    for (coeff, (deg_1, idx_1), (deg_2, idx_2)) in &relation {
+                    for (coeff, op_1, op_2) in &relation {
                         let _ = write!(
                             relation_string,
                             "{} * {} * {}  +  ",
                             coeff,
-                            algebra.basis_element_to_string(*deg_1, *idx_1),
-                            algebra.basis_element_to_string(*deg_2, *idx_2)
+                            algebra.basis_element_to_string(*op_1),
+                            algebra.basis_element_to_string(*op_2)
                         );
                     }
                     relation_string.pop();
@@ -393,7 +395,8 @@ mod tests {
                     relation_string.pop();
                     relation_string.pop();
                     relation_string.pop();
-                    let value_string = algebra.element_to_string(i, output_vec.as_slice());
+                    let value_string =
+                        algebra.element_to_string(AlgebraElement::new(i, output_vec.as_slice()));
                     panic!(
                         "{}",
                         ModuleFailedRelationError {

@@ -9,6 +9,7 @@ use once::OnceBiVec;
 
 use crate::{
     algebra::MuAlgebra,
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     module::{
         Module, MuFreeModule,
         free_module::{OpGenCursor, OperationGeneratorPair},
@@ -62,10 +63,11 @@ where
             self.target.act(
                 result,
                 coeff,
-                operation_degree,
-                operation_index,
-                generator_degree - self.degree_shift,
-                output_on_generator.as_slice(),
+                AlgebraBasisElement::new(operation_degree, operation_index),
+                ModuleElement::new(
+                    generator_degree - self.degree_shift,
+                    output_on_generator.as_slice(),
+                ),
             );
         }
     }
@@ -92,23 +94,19 @@ where
 
     /// Builds a cursor for this one element. Prefer [`Self::apply`] or [`Self::get_matrix`] when
     /// applying to several elements of a degree, so that one cursor serves them all.
-    fn apply_to_basis_element(
-        &self,
-        result: FpSliceMut,
-        coeff: u32,
-        input_degree: i32,
-        input_index: usize,
-    ) {
+    fn apply_to_basis_element(&self, result: FpSliceMut, coeff: u32, x: ModuleBasisElement) {
         assert_eq!(
-            self.target.dimension(input_degree - self.degree_shift),
+            self.target.dimension(x.degree() - self.degree_shift),
             result.as_slice().len()
         );
-        self.apply_to_basis_element_restricted(result, coeff, input_degree, input_index)
+        self.apply_to_basis_element_restricted(result, coeff, x)
     }
 
     /// Reuses one cursor across the terms of `input`, which `iter_nonzero` yields in ascending
     /// order.
-    fn apply(&self, mut result: FpSliceMut, coeff: u32, input_degree: i32, input: FpSlice) {
+    fn apply(&self, mut result: FpSliceMut, coeff: u32, input: ModuleElement<'_>) {
+        let input_degree = input.degree();
+        let input = input.vec();
         assert!(input_degree >= self.source.min_degree());
         assert_eq!(
             self.target.dimension(input_degree - self.degree_shift),
@@ -229,8 +227,8 @@ where
     }
 
     /// A truncating variant of [`ModuleHomomorphism::apply_to_basis_element`] that allows `result`
-    /// to span only a prefix of the target's degree-`(input_degree - degree_shift)` basis, rather
-    /// than the whole thing.
+    /// to span only a prefix of the target's degree-`(x.degree() - degree_shift)` basis, rather
+    /// than the whole thing, for the basis element `x`.
     ///
     /// The caller must guarantee that the image of the basis element is supported within that
     /// prefix; otherwise `act` will panic on an out-of-bounds write. The Nassau resolution in the
@@ -239,9 +237,9 @@ where
         &self,
         result: FpSliceMut,
         coeff: u32,
-        input_degree: i32,
-        input_index: usize,
+        x: ModuleBasisElement,
     ) {
+        let (input_degree, input_index) = (x.degree(), x.idx());
         assert!(input_degree >= self.source.min_degree());
         assert!(
             result.as_slice().len() <= self.target.dimension(input_degree - self.degree_shift),

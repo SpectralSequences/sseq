@@ -2,9 +2,12 @@ use std::sync::Arc;
 
 use fp::vector::FpSliceMut;
 
-use crate::module::{
-    Module,
-    homomorphism::{ModuleHomomorphism, ZeroHomomorphism},
+use crate::{
+    element::ModuleBasisElement,
+    module::{
+        Module,
+        homomorphism::{ModuleHomomorphism, ZeroHomomorphism},
+    },
 };
 
 pub struct GenericZeroHomomorphism<S: Module, T: Module<Algebra = S::Algebra>> {
@@ -41,7 +44,7 @@ impl<S: Module, T: Module<Algebra = S::Algebra>> ModuleHomomorphism
         self.degree_shift
     }
 
-    fn apply_to_basis_element(&self, _: FpSliceMut, _: u32, _: i32, _: usize) {}
+    fn apply_to_basis_element(&self, _: FpSliceMut, _: u32, _: ModuleBasisElement) {}
 }
 
 impl<S: Module, T: Module<Algebra = S::Algebra>> ZeroHomomorphism<S, T>

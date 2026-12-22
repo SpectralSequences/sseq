@@ -13,6 +13,7 @@ use crate::{
         adem_algebra::AdemBasisElement,
         milnor_algebra::{MilnorBasisElement, PPartEntry},
     },
+    element::{AlgebraBasisElement, ModuleBasisElement},
     module::{Module, ZeroModule},
 };
 
@@ -94,20 +95,20 @@ where
         1
     }
 
-    fn basis_element_to_string(&self, degree: i32, _idx: usize) -> String {
-        // It is an error to call the function if self.dimension(degree) == 0
-        format!("x^{{{degree}}}")
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        // It is an error to call the function if self.dimension(x.degree()) == 0
+        format!("x^{{{}}}", x.degree())
     }
 
     fn act_on_basis(
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
+        let (op_degree, op_index) = (op.degree(), op.idx());
+        let (mod_degree, mod_index) = (x.degree(), x.idx());
         assert!(op_index < self.algebra().dimension(op_degree));
         assert!(mod_index < self.dimension(mod_degree));
 
@@ -118,10 +119,8 @@ where
         }
 
         if match &(&*self.algebra).try_into() {
-            Ok(SteenrodAlgebra::AdemAlgebra(a)) => coef_adem(a, op_degree, op_index, mod_degree),
-            Ok(SteenrodAlgebra::MilnorAlgebra(a)) => {
-                coef_milnor(a, op_degree, op_index, mod_degree)
-            }
+            Ok(SteenrodAlgebra::AdemAlgebra(a)) => coef_adem(a, op, mod_degree),
+            Ok(SteenrodAlgebra::MilnorAlgebra(a)) => coef_milnor(a, op, mod_degree),
             Err(_) => unreachable!(),
         } {
             result.add_basis_element(0, 1);
@@ -133,9 +132,9 @@ where
     }
 }
 
-// Compute the coefficient of the operation on x^j.
-fn coef_adem(algebra: &AdemAlgebra, op_deg: i32, op_idx: usize, mut j: i32) -> bool {
-    let elt: &AdemBasisElement = algebra.basis_element_from_index(op_deg, op_idx);
+/// Whether the operation `op` acts nontrivially on x^j, in the Adem basis.
+fn coef_adem(algebra: &AdemAlgebra, op: AlgebraBasisElement, mut j: i32) -> bool {
+    let elt: &AdemBasisElement = algebra.basis_element_from_index(op);
     // Apply Sq^i to x^j and see if it is zero
     for i in elt.ps.iter().rev() {
         let c = if j >= 0 {
@@ -152,12 +151,13 @@ fn coef_adem(algebra: &AdemAlgebra, op_deg: i32, op_idx: usize, mut j: i32) -> b
     true
 }
 
-fn coef_milnor(algebra: &MilnorAlgebra, op_deg: i32, op_idx: usize, mut mod_degree: i32) -> bool {
+/// Whether the operation `op` acts nontrivially on x^{mod_degree}, in the Milnor basis.
+fn coef_milnor(algebra: &MilnorAlgebra, op: AlgebraBasisElement, mut mod_degree: i32) -> bool {
     if mod_degree == 0 {
         return false;
     }
 
-    let elt: MilnorBasisElement = algebra.basis_element_from_index(op_deg, op_idx);
+    let elt: MilnorBasisElement = algebra.basis_element_from_index(op);
 
     let sum: PPartEntry = elt.p_part.iter().sum();
     if mod_degree < 0 {

@@ -1442,6 +1442,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::element::AlgebraBasisElement;
 
     /// The classical mod-2 Milnor product of `P(a) * P(b)`, as a list of exponent sequences.
     ///
@@ -1479,7 +1480,7 @@ mod tests {
             res.iter_nonzero()
                 // `PPart::iter` stops at the last non-zero entry, so this is already trimmed.
                 .map(|(idx, _)| {
-                    alg.basis_element_from_index(degree, idx)
+                    alg.basis_element_from_index(AlgebraBasisElement::new(degree, idx))
                         .p_part
                         .iter()
                         .collect()

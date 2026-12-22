@@ -15,6 +15,7 @@ use std::{hint::black_box, path::PathBuf, sync::Arc};
 
 use algebra::{
     Algebra, AlgebraSpec, AlgebraType, SteenrodAlgebra,
+    element::{AlgebraBasisElement, AlgebraElement, ModuleBasisElement, ModuleElement},
     module::{Module, SteenrodModule, steenrod_module},
 };
 use criterion::{BenchmarkGroup, Throughput, measurement::WallTime};
@@ -84,10 +85,8 @@ pub fn bench_algebra_multiplication<A: Algebra>(
                                 algebra.multiply_basis_elements(
                                     scratch.as_slice_mut(),
                                     1,
-                                    r_degree,
-                                    i,
-                                    s_degree,
-                                    j,
+                                    AlgebraBasisElement::new(r_degree, i),
+                                    AlgebraBasisElement::new(s_degree, j),
                                 );
                             }
                         }
@@ -109,10 +108,8 @@ pub fn bench_algebra_multiplication<A: Algebra>(
                         algebra.multiply_element_by_element(
                             scratch.as_slice_mut(),
                             1,
-                            r_degree,
-                            r.as_slice(),
-                            s_degree,
-                            s.as_slice(),
+                            AlgebraElement::new(r_degree, r.as_slice()),
+                            AlgebraElement::new(s_degree, s.as_slice()),
                         );
                         black_box(&scratch);
                     });
@@ -205,10 +202,8 @@ pub fn bench_module_action(
                                 module.act_on_basis(
                                     scratch.as_slice_mut(),
                                     1,
-                                    op_degree,
-                                    op_idx,
-                                    mod_degree,
-                                    mod_idx,
+                                    AlgebraBasisElement::new(op_degree, op_idx),
+                                    ModuleBasisElement::new(mod_degree, mod_idx),
                                 );
                             }
                         }
@@ -238,10 +233,8 @@ pub fn bench_module_action(
                             module.act(
                                 scratch.as_slice_mut(),
                                 1,
-                                op_degree,
-                                op_idx,
-                                *mod_degree,
-                                input.as_slice(),
+                                AlgebraBasisElement::new(op_degree, op_idx),
+                                ModuleElement::new(*mod_degree, input.as_slice()),
                             );
                         }
                         black_box(&scratch);

@@ -1,11 +1,11 @@
 //! Finite fields over a prime.
 
-use fp::{
-    prime::ValidPrime,
-    vector::{FpSlice, FpSliceMut},
-};
+use fp::{prime::ValidPrime, vector::FpSliceMut};
 
-use crate::algebra::{Algebra, Bialgebra};
+use crate::{
+    algebra::{Algebra, Bialgebra, CoproductTerm},
+    element::{AlgebraBasisElement, AlgebraElement},
+};
 
 /// $\mathbb{F}_p$, viewed as an [`Algebra`] over itself.
 ///
@@ -44,39 +44,40 @@ impl Algebra for Field {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        _r_degree: i32,
-        _r_idx: usize,
-        _s_degree: i32,
-        _s_idx: usize,
+        _r: AlgebraBasisElement,
+        _s: AlgebraBasisElement,
     ) {
         result.add_basis_element(0, coeff)
     }
 
-    fn default_filtration_one_products(&self) -> Vec<(String, i32, usize)> {
+    fn default_filtration_one_products(&self) -> Vec<(String, AlgebraBasisElement)> {
         vec![]
     }
 
-    fn basis_element_to_string(&self, degree: i32, _idx: usize) -> String {
-        assert!(degree == 0);
+    fn basis_element_to_string(&self, b: AlgebraBasisElement) -> String {
+        assert!(b.degree() == 0);
         "1".to_string()
     }
 
-    fn element_to_string(&self, degree: i32, element: FpSlice) -> String {
-        assert!(degree == 0);
-        format!("{}", element.entry(0))
+    fn element_to_string(&self, element: AlgebraElement<'_>) -> String {
+        assert!(element.degree() == 0);
+        format!("{}", element.vec().entry(0))
     }
 
-    fn basis_element_from_string(&self, _elt: &str) -> Option<(i32, usize)> {
-        Some((0, 0))
+    fn basis_element_from_string(&self, _elt: &str) -> Option<AlgebraBasisElement> {
+        Some(AlgebraBasisElement::new(0, 0))
     }
 }
 
 impl Bialgebra for Field {
-    fn coproduct(&self, _op_deg: i32, _op_idx: usize) -> Vec<(i32, usize, i32, usize)> {
-        vec![(1, 0, 1, 0)]
+    fn coproduct(&self, _x: AlgebraBasisElement) -> Vec<CoproductTerm> {
+        vec![(
+            AlgebraBasisElement::new(1, 0),
+            AlgebraBasisElement::new(1, 0),
+        )]
     }
 
-    fn decompose(&self, _op_deg: i32, _op_idx: usize) -> Vec<(i32, usize)> {
-        vec![(1, 0)]
+    fn decompose(&self, _x: AlgebraBasisElement) -> Vec<AlgebraBasisElement> {
+        vec![AlgebraBasisElement::new(1, 0)]
     }
 }

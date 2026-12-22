@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use algebra::{
     Algebra, MuAlgebra,
+    element::ModuleBasisElement,
     module::{
         Module, MuFreeModule,
         homomorphism::{ModuleHomomorphism, MuFreeModuleHomomorphism},
@@ -549,8 +550,7 @@ where
                     complex_cur_differential.apply_to_basis_element(
                         dfx.as_slice_mut(),
                         1,
-                        b.t(),
-                        column,
+                        ModuleBasisElement::new(b.t(), column),
                     );
                     quasi_inverse.apply(
                         matrix.row_segment_mut(source_dimension + i, 1, 1),

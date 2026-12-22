@@ -6,6 +6,7 @@ use once::OnceBiVec;
 
 use crate::{
     algebra::Field,
+    element::{AlgebraBasisElement, ModuleBasisElement},
     module::{FreeModule, Module, block_structure::BlockStructure},
 };
 
@@ -103,18 +104,17 @@ impl<M: Module> Module for HomModule<M> {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        _mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
-        assert_eq!(op_degree, 0);
-        assert_eq!(op_index, 0);
-        result.add_basis_element(mod_index, coeff);
+        assert_eq!(op.degree(), 0);
+        assert_eq!(op.idx(), 0);
+        result.add_basis_element(x.idx(), coeff);
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        let gen_basis_elt = self.block_structures[degree].index_to_generator_basis_elt(idx);
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        let degree = x.degree();
+        let gen_basis_elt = self.block_structures[degree].index_to_generator_basis_elt(x.idx());
         let gen_deg = gen_basis_elt.generator_degree;
         let gen_idx = gen_basis_elt.generator_index;
         let gen_mod_idx = self
@@ -124,8 +124,10 @@ impl<M: Module> Module for HomModule<M> {
         let basis_idx = gen_basis_elt.basis_index;
         format!(
             "{}*⊗{}",
-            self.source.basis_element_to_string(gen_deg, gen_mod_idx),
-            self.target.basis_element_to_string(basis_deg, basis_idx),
+            self.source
+                .basis_element_to_string(ModuleBasisElement::new(gen_deg, gen_mod_idx)),
+            self.target
+                .basis_element_to_string(ModuleBasisElement::new(basis_deg, basis_idx)),
         )
     }
 }

@@ -9,6 +9,7 @@ use once::OnceBiVec;
 
 use crate::{
     algebra::Algebra,
+    element::ModuleBasisElement,
     module::{
         Module,
         homomorphism::{IdentityHomomorphism, ModuleHomomorphism, ZeroHomomorphism},
@@ -60,16 +61,10 @@ impl<S: Module, T: Module<Algebra = S::Algebra>> ModuleHomomorphism
         self.degree_shift
     }
 
-    fn apply_to_basis_element(
-        &self,
-        mut result: FpSliceMut,
-        coeff: u32,
-        input_degree: i32,
-        input_idx: usize,
-    ) {
-        let output_degree = input_degree - self.degree_shift;
+    fn apply_to_basis_element(&self, mut result: FpSliceMut, coeff: u32, x: ModuleBasisElement) {
+        let output_degree = x.degree() - self.degree_shift;
         if let Some(matrix) = self.matrices.get(output_degree) {
-            result.add(matrix.row(input_idx), coeff);
+            result.add(matrix.row(x.idx()), coeff);
         }
     }
 

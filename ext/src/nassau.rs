@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use algebra::{
     Algebra, combinatorics,
+    element::{AlgebraBasisElement, ModuleBasisElement, ModuleElement},
     milnor_algebra::{MilnorAlgebra, MilnorBasisElement, MilnorProfile, PPart, PPartEntry},
     module::{
         FreeModule, GeneratorData, Module, ZeroModule,
@@ -183,8 +184,10 @@ impl Subalgebra {
             Either::Right(gens.flat_map(move |(op_deg, offset)| {
                 (0..algebra.dimension(op_deg))
                     .filter(move |&n| {
-                        self.algebra
-                            .has_component(&algebra.basis_element_from_index(op_deg, n), signature)
+                        self.algebra.has_component(
+                            &algebra.basis_element_from_index(AlgebraBasisElement::new(op_deg, n)),
+                            signature,
+                        )
                     })
                     .map(move |n| offset + n)
             }))
@@ -231,7 +234,11 @@ impl Subalgebra {
 
         for (mut row, &masked_index) in std::iter::zip(result.iter_mut(), &source_mask) {
             scratch.set_to_zero();
-            hom.apply_to_basis_element_restricted(scratch.as_slice_mut(), 1, degree, masked_index);
+            hom.apply_to_basis_element_restricted(
+                scratch.as_slice_mut(),
+                1,
+                ModuleBasisElement::new(degree, masked_index),
+            );
 
             row.add_masked(scratch.as_slice(), 1, &target_mask);
         }
@@ -247,7 +254,8 @@ impl Subalgebra {
         let algebra = &self.algebra;
         algebra.compute_basis(std::cmp::min(degree, self.top_degree));
         (1..=std::cmp::min(degree, self.top_degree)).flat_map(move |t| {
-            (0..algebra.dimension(t)).map(move |idx| algebra.basis_element_from_index(t, idx))
+            (0..algebra.dimension(t))
+                .map(move |idx| algebra.basis_element_from_index(AlgebraBasisElement::new(t, idx)))
         })
     }
 
@@ -1360,7 +1368,7 @@ impl<M: ZeroModule<Algebra = MilnorAlgebra>> Resolution<M> {
             assert!(
                 dx.is_zero(),
                 "remainder non-zero at {b}\nAlgebra: {subalgebra}\ndx: {}",
-                target.element_to_string(b.t(), dx.as_slice())
+                target.element_to_string(ModuleElement::new(b.t(), dx.as_slice()))
             );
         }
         Ok(true)
@@ -1539,8 +1547,12 @@ mod tests {
                     .operation_generator_to_index(0, 0, b.t(), i);
                 dx.set_to_zero();
                 ddx.set_to_zero();
-                d.apply_to_basis_element(dx.as_slice_mut(), 1, b.t(), x);
-                dd.apply(ddx.as_slice_mut(), 1, b.t(), dx.as_slice());
+                d.apply_to_basis_element(dx.as_slice_mut(), 1, ModuleBasisElement::new(b.t(), x));
+                dd.apply(
+                    ddx.as_slice_mut(),
+                    1,
+                    ModuleElement::new(b.t(), dx.as_slice()),
+                );
                 assert!(ddx.is_zero(), "d^2 != 0 on generator {i} at {b}");
             }
         }
@@ -1715,7 +1727,7 @@ mod tests {
                         let mut e = FpVector::new(p, source_dim);
                         e.set_entry(i, 1);
                         let mut v = FpVector::new(p, target_dim);
-                        d.apply(v.as_slice_mut(), c, b.t(), e.as_slice());
+                        d.apply(v.as_slice_mut(), c, ModuleElement::new(b.t(), e.as_slice()));
                         v
                     })
                     .collect();
@@ -1723,7 +1735,11 @@ mod tests {
                 assert!(res.apply_quasi_inverse(&mut results, b, &inputs));
                 for (input, result) in inputs.iter().zip(&results) {
                     let mut image = FpVector::new(p, target_dim);
-                    d.apply(image.as_slice_mut(), 1, b.t(), result.as_slice());
+                    d.apply(
+                        image.as_slice_mut(),
+                        1,
+                        ModuleElement::new(b.t(), result.as_slice()),
+                    );
                     assert_eq!(&image, input, "lift fails at {b}");
                 }
 

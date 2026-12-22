@@ -22,7 +22,12 @@ fn main() -> anyhow::Result<()> {
         .algebra()
         .default_filtration_one_products()
         .into_iter()
-        .map(|(name, op_deg, op_idx)| (name, resolution.filtration_one_products(op_deg, op_idx)))
+        .map(|(name, op)| {
+            (
+                name,
+                resolution.filtration_one_products(op.degree(), op.idx()),
+            )
+        })
         .collect();
 
     let out = std::io::stdout();

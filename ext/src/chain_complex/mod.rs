@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use algebra::{
     Algebra, MuAlgebra,
+    element::ModuleElement,
     module::{
         Module, MuFreeModule,
         homomorphism::{ModuleHomomorphism, MuFreeModuleHomomorphism},
@@ -175,7 +176,7 @@ where
         let target = d.target();
         let result_vector = d.output(g.t(), g.idx());
 
-        target.element_to_string(g.t(), result_vector.as_slice())
+        target.element_to_string(ModuleElement::new(g.t(), result_vector.as_slice()))
     }
 }
 
@@ -248,9 +249,11 @@ pub trait ChainComplex: Send + Sync {
         let mut iter = inputs.iter().zip_eq(results);
         let (input, result) = iter.next().unwrap();
         let d = self.differential(b.s());
-        if d.apply_quasi_inverse(result.into(), b.t(), input.into()) {
+        if d.apply_quasi_inverse(result.into(), ModuleElement::new(b.t(), input.into())) {
             for (input, result) in iter {
-                assert!(d.apply_quasi_inverse(result.into(), b.t(), input.into()));
+                assert!(
+                    d.apply_quasi_inverse(result.into(), ModuleElement::new(b.t(), input.into()))
+                );
             }
             true
         } else {

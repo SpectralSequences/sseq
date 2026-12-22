@@ -1,6 +1,6 @@
 //! A/B benchmark: the hash-free table index against the basis hashmap.
 
-use algebra::{Algebra, MilnorAlgebra};
+use algebra::{Algebra, MilnorAlgebra, element::AlgebraBasisElement};
 use criterion::{Criterion, Throughput, black_box, criterion_group, criterion_main};
 use fp::prime::TWO;
 use rustc_hash::FxHashMap;
@@ -28,7 +28,7 @@ fn seqno(c: &mut Criterion) {
         }
         // Snapshot the basis so neither index pays to walk the algebra's storage while timed.
         let basis: Vec<_> = (0..dim)
-            .map(|i| algebra.basis_element_from_index(degree, i))
+            .map(|i| algebra.basis_element_from_index(AlgebraBasisElement::new(degree, i)))
             .collect();
 
         // Build a local hashmap to measure actual hashmap performance, not seqno routing.

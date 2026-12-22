@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::{
     algebra::Algebra,
+    element::{AlgebraBasisElement, ModuleBasisElement},
     module::{
         FreeModule, Module, ZeroModule,
         homomorphism::{FreeModuleHomomorphism, ModuleHomomorphism},
@@ -132,9 +133,10 @@ impl<A: Algebra> FinitelyPresentedModule<A> {
                     let coef: u32 = coef.unwrap_or(1);
 
                     let (op, g) = term.rsplit_once(' ').unwrap_or(("1", term));
-                    let (op_deg, op_idx) = algebra
+                    let op = algebra
                         .basis_element_from_string(op)
                         .ok_or_else(|| anyhow!("Invalid term in relation: {term}"))?;
+                    let (op_deg, op_idx) = (op.degree(), op.idx());
                     let (gen_deg, gen_idx) = gen_to_deg_idx(g)?;
 
                     if v.is_empty() {
@@ -219,23 +221,20 @@ impl<A: Algebra> Module for FinitelyPresentedModule<A> {
         &self,
         mut result: FpSliceMut,
         coeff: u32,
-        op_degree: i32,
-        op_index: usize,
-        mod_degree: i32,
-        mod_index: usize,
+        op: AlgebraBasisElement,
+        x: ModuleBasisElement,
     ) {
         let p = self.prime();
-        let gen_idx = self.fp_idx_to_gen_idx(mod_degree, mod_index);
-        let out_deg = mod_degree + op_degree;
+        let mod_degree = x.degree();
+        let gen_idx = self.fp_idx_to_gen_idx(mod_degree, x.idx());
+        let out_deg = mod_degree + op.degree();
         let gen_dim = self.generators.dimension(out_deg);
         let mut temp_vec = FpVector::new(p, gen_dim);
         self.generators.act_on_basis(
             temp_vec.as_slice_mut(),
             coeff,
-            op_degree,
-            op_index,
-            mod_degree,
-            gen_idx,
+            op,
+            ModuleBasisElement::new(mod_degree, gen_idx),
         );
         let image = self.map.image(out_deg).unwrap();
         image.reduce(temp_vec.as_slice_mut());
@@ -245,9 +244,10 @@ impl<A: Algebra> Module for FinitelyPresentedModule<A> {
         }
     }
 
-    fn basis_element_to_string(&self, degree: i32, idx: usize) -> String {
-        let gen_idx = self.fp_idx_to_gen_idx(degree, idx);
-        self.generators.basis_element_to_string(degree, gen_idx)
+    fn basis_element_to_string(&self, x: ModuleBasisElement) -> String {
+        let gen_idx = self.fp_idx_to_gen_idx(x.degree(), x.idx());
+        self.generators
+            .basis_element_to_string(ModuleBasisElement::new(x.degree(), gen_idx))
     }
 
     fn max_generator_degree(&self) -> Option<i32> {

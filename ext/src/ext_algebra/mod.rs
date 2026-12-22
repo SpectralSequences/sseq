@@ -85,13 +85,13 @@ impl<CC: FreeChainComplex> ExtAlgebra<CC> {
     }
 
     /// A class in $\Ext(k, k)$ from its coordinates in the generator basis at bidegree `b`.
-    pub fn element(&self, b: Bidegree, coords: &[u32]) -> BidegreeElement {
+    pub fn element(&self, b: Bidegree, coords: &[u32]) -> BidegreeElement<'static> {
         assert_eq!(self.dimension(b), coords.len());
         BidegreeElement::new(b, FpVector::from_slice(self.prime(), coords))
     }
 
     /// A single generator of $\Ext(k, k)$ as a class.
-    pub fn generator(&self, g: BidegreeGenerator) -> BidegreeElement {
+    pub fn generator(&self, g: BidegreeGenerator) -> BidegreeElement<'static> {
         let ambient = self.dimension(g.degree());
         assert!(ambient > g.idx());
         g.into_element(self.prime(), ambient)
@@ -119,7 +119,7 @@ where
     /// quasi-inverse lift).
     pub fn class_product_map(
         &self,
-        x: &BidegreeElement,
+        x: &BidegreeElement<'_>,
         max: Bidegree,
     ) -> Arc<ResolutionHomomorphism<CC, CC>> {
         let summands: Vec<(u32, Arc<ResolutionHomomorphism<CC, CC>>)> = x
@@ -154,7 +154,7 @@ where
 
     /// Left-multiplication by `x ∈ Ext(k, k)`, applied to every basis generator of $\Ext(k, k)$ at
     /// bidegree `b`. See [`ExtModule::multiply_into`] for the return convention.
-    pub fn multiply_into(&self, x: &BidegreeElement, b: Bidegree) -> Option<Matrix> {
+    pub fn multiply_into(&self, x: &BidegreeElement<'_>, b: Bidegree) -> Option<Matrix> {
         products_into(
             &self.resolution,
             &self.resolution,
@@ -169,9 +169,9 @@ where
     /// `None`. The result lies in bidegree `x.degree() + y.degree()`.
     pub fn try_multiply(
         &self,
-        x: &BidegreeElement,
-        y: &BidegreeElement,
-    ) -> Option<BidegreeElement> {
+        x: &BidegreeElement<'_>,
+        y: &BidegreeElement<'_>,
+    ) -> Option<BidegreeElement<'static>> {
         let matrix = self.multiply_into(x, y.degree())?;
         Some(combine_product(
             &matrix,
@@ -183,7 +183,11 @@ where
 
     /// The ring product `x · y`, both in $\Ext(k, k)$. Panics if out of the computed range; use
     /// [`try_multiply`](Self::try_multiply) to handle that case.
-    pub fn multiply(&self, x: &BidegreeElement, y: &BidegreeElement) -> BidegreeElement {
+    pub fn multiply(
+        &self,
+        x: &BidegreeElement<'_>,
+        y: &BidegreeElement<'_>,
+    ) -> BidegreeElement<'static> {
         self.try_multiply(x, y).expect(
             "multiply: product is out of the computed range; compute further or use try_multiply",
         )
@@ -409,13 +413,13 @@ impl<CC: FreeChainComplex> ExtModule<CC> {
     }
 
     /// A class in $\Ext(M, k)$ from its coordinates in the generator basis at bidegree `b`.
-    pub fn element(&self, b: Bidegree, coords: &[u32]) -> BidegreeElement {
+    pub fn element(&self, b: Bidegree, coords: &[u32]) -> BidegreeElement<'static> {
         assert_eq!(self.dimension(b), coords.len());
         BidegreeElement::new(b, FpVector::from_slice(self.prime(), coords))
     }
 
     /// A single generator of $\Ext(M, k)$ as a class.
-    pub fn generator(&self, g: BidegreeGenerator) -> BidegreeElement {
+    pub fn generator(&self, g: BidegreeGenerator) -> BidegreeElement<'static> {
         let ambient = self.dimension(g.degree());
         assert!(ambient > g.idx());
         g.into_element(self.prime(), ambient)
@@ -461,7 +465,7 @@ where
     /// `j` is the product `x · g_j` expressed in the generator basis of $\Ext(M, k)$ at bidegree
     /// `b + x.degree()`. A computed-but-empty bidegree yields a valid zero-dimension matrix, not
     /// `None`.
-    pub fn multiply_into(&self, x: &BidegreeElement, b: Bidegree) -> Option<Matrix> {
+    pub fn multiply_into(&self, x: &BidegreeElement<'_>, b: Bidegree) -> Option<Matrix> {
         products_into(
             &self.resolution,
             self.algebra.resolution(),
@@ -477,9 +481,9 @@ where
     /// Ext(k, k)`). The result lies in bidegree `x.degree() + y.degree()`.
     pub fn try_multiply(
         &self,
-        x: &BidegreeElement,
-        y: &BidegreeElement,
-    ) -> Option<BidegreeElement> {
+        x: &BidegreeElement<'_>,
+        y: &BidegreeElement<'_>,
+    ) -> Option<BidegreeElement<'static>> {
         let matrix = self.multiply_into(x, y.degree())?;
         Some(combine_product(
             &matrix,
@@ -494,7 +498,11 @@ where
     ///
     /// Panics if the product is out of the computed range; use
     /// [`try_multiply`](Self::try_multiply) to handle that case.
-    pub fn multiply(&self, x: &BidegreeElement, y: &BidegreeElement) -> BidegreeElement {
+    pub fn multiply(
+        &self,
+        x: &BidegreeElement<'_>,
+        y: &BidegreeElement<'_>,
+    ) -> BidegreeElement<'static> {
         self.try_multiply(x, y).expect(
             "multiply: product is out of the computed range; compute further or use try_multiply",
         )
@@ -539,7 +547,7 @@ fn products_into<CC>(
     target: &Arc<CC>,
     products: &DashMap<BidegreeGenerator, Arc<ResolutionHomomorphism<CC, CC>>>,
     prime: ValidPrime,
-    x: &BidegreeElement,
+    x: &BidegreeElement<'_>,
     b: Bidegree,
 ) -> Option<Matrix>
 where
@@ -581,10 +589,10 @@ where
 /// the coordinates of `y` into the class `x · y` at bidegree `target`.
 fn combine_product(
     matrix: &Matrix,
-    y: &BidegreeElement,
+    y: &BidegreeElement<'_>,
     target: Bidegree,
     prime: ValidPrime,
-) -> BidegreeElement {
+) -> BidegreeElement<'static> {
     let mut out = FpVector::new(prime, matrix.columns());
     for (j, c) in y.vec().iter_nonzero() {
         out.as_slice_mut().add(matrix.row(j), c);
@@ -786,7 +794,7 @@ mod tests {
     /// which sums the per-generator maps at the `hom_k` level rather than the chain level.
     fn check_class_product_map<CC: FreeChainComplex + AugmentedChainComplex>(
         module: &ExtModule<CC>,
-        x: &BidegreeElement,
+        x: &BidegreeElement<'_>,
         max: Bidegree,
     ) {
         let algebra = module.algebra();

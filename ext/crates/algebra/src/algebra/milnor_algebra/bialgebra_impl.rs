@@ -1,5 +1,8 @@
 use super::{MilnorAlgebraInner, MilnorBasisElement, MilnorShape, NoExterior, PPart};
-use crate::algebra::{Algebra, Bialgebra, combinatorics};
+use crate::{
+    algebra::{Algebra, Bialgebra, CoproductTerm, combinatorics},
+    element::AlgebraBasisElement,
+};
 
 impl<F: MilnorShape> MilnorAlgebraInner<F> {
     /// Advance `element` to the next p-part bounded entrywise by `max`, in odometer order.
@@ -26,14 +29,16 @@ impl<F: MilnorShape> MilnorAlgebraInner<F> {
 /// and the assert on the prime: [`Exterior`](super::shape::Exterior) at `p = 2` and [`NoExterior`]
 /// at an odd prime each satisfy one of the two on its own.
 impl Bialgebra for MilnorAlgebraInner<NoExterior> {
-    fn coproduct(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize, i32, usize)> {
+    fn coproduct(&self, x: AlgebraBasisElement) -> Vec<CoproductTerm> {
         assert_eq!(self.prime(), 2, "Coproduct at odd primes not supported");
+        let op_deg = x.degree();
         if op_deg == 0 {
-            return vec![(0, 0, 0, 0)];
+            let one = AlgebraBasisElement::new(0, 0);
+            return vec![(one, one)];
         }
         let xi_degrees = combinatorics::xi_degrees(self.prime());
 
-        let p_part = self.basis_element_from_index(op_deg, op_idx).p_part;
+        let p_part = self.basis_element_from_index(x).p_part;
 
         let mut len: usize = 1;
         for i in p_part.iter() {
@@ -64,7 +69,10 @@ impl Bialgebra for MilnorAlgebraInner<NoExterior> {
                 p_part: right_ppart,
             });
 
-            result.push((left_degree, left_idx, right_degree, right_idx));
+            result.push((
+                AlgebraBasisElement::new(left_degree, left_idx),
+                AlgebraBasisElement::new(right_degree, right_idx),
+            ));
             if Self::increment_p_part(&mut cur_ppart, p_part) {
                 break;
             }
@@ -72,8 +80,8 @@ impl Bialgebra for MilnorAlgebraInner<NoExterior> {
         result
     }
 
-    fn decompose(&self, op_deg: i32, op_idx: usize) -> Vec<(i32, usize)> {
-        vec![(op_deg, op_idx)]
+    fn decompose(&self, x: AlgebraBasisElement) -> Vec<AlgebraBasisElement> {
+        vec![x]
     }
 }
 
