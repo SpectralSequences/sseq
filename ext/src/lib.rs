@@ -87,28 +87,19 @@
 //! the latter case, the bidegree is implicit.
 //!
 //! ### Save directory
-//! For most scripts, one can specify a save directory for each module. All save data relating to
-//! the module will be saved in this directory, including resolution data, products, secondary
-//! Steenrod algebra computations etc. For products, the data is saved in the save directory of the
-//! source of the chain map.
+//! For most scripts, one can specify a save for each module: a directory, which then holds a
+//! `save.db`, or a path ending in `.db`. The save is one SQLite database, and it holds resolution
+//! data, products, secondary Steenrod algebra computations etc. Several modules can share one save;
+//! each is identified by its module spec. Products are saved with the source of the chain map,
+//! under the product's name, and reopening a name with a different class is an error.
 //!
-//! In general, the data for each bidegree (or each generator in some cases) is stored in a separate
-//! file in an appropriate directory. This lets us only load the data we need when doing a
-//! computation, and protects against corruption when the program is terminated halfway through
-//! writing (only the data for said bidegree would be corrupted).
+//! Writes are committed periodically and each bidegree in one transaction, so a program terminated
+//! halfway through loses only its uncommitted work and never leaves a partial bidegree. See
+//! `SAVE-FORMAT.md` for the tables.
 //!
-//! For products, the subdirectory will be named after the name of the product. One must not reuse a
-//! name for different products; the script may produce and write erroneous results silently in such
-//! cases (though it practice it is likely to hit some error sooner or later).
-//!
-//! If the script is compiled with the `zstd` feature, then it supports reading from zstd compressed
-//! save files, where each save file is individually compressed. The script will first look for the
-//! uncompressed file. If it does not exist, it then looks for the file with the same name but with
-//! a `.zst` extension.
-//!
-//! Note that any new save file will still be written uncompressed. To compress the files, one must
-//! run the `zstd` program on each file in the save directory. It is safe to remove the original
-//! file after compression (i.e. run with the `--rm` option).
+//! A job holds its save's file exclusively while it runs. To let several jobs, on any machines that
+//! see the save, write to it at once, run the [save_server](../save_server/index.html) example on
+//! it first: jobs that open the save then find the server and send their writes through it.
 //!
 //! # List of examples
 //! Click on the individual examples for further information.
@@ -128,6 +119,7 @@
 //! | [resolve](../resolve/index.html) | Resolve a module to a fixed $(s, t)$ and potentially save the resolution. |
 //! | [resolve_through_stem](../resolve_through_stem/index.html) | Resolve a module to a fixed $(s, n)$ and potentially save the resolution. |
 //! | [save_bruner](../save_bruner/index.html) | Save the resolution in the format used by Bruner's [ext](http://www.rrb.wayne.edu/papers/index.html). |
+//! | [save_server](../save_server/index.html) | Serve a save to jobs in other processes and on other machines. |
 //! | [secondary](../secondary/index.html) | Compute $d_2$ differentials using the secondary Steenrod algebra. |
 //! | [secondary_product](../secondary_product/index.html) | Compute products in $\Mod_{C\lambda^2}$ using the secondary Steenrod algebra. |
 //! | [secondary_massey](../secondary_massey/index.html) | Compute Massey products in $\Mod_{C\lambda^2}$ using the secondary Steenrod algebra. |
@@ -153,8 +145,6 @@
 //!   feature offers significant improvements at the prime 2.
 //! - `concurrent`: Use multiple threads for computations. The number of threads used can be
 //!   configured via the `RAYON_NUM_THREADS` environment variable.
-//! - `zstd`: Support reading zstd-compressed save files. Note that the save files are still written
-//!   uncompressed. If compression is desired, output files need to be compressed manually.
 //! - `cache-multiplication`: Precompute and cache the multiplication table under the Milnor basis.
 //!   This is only feasible when using a small, finite subalgebra, e.g. when working with
 //!   $\mathrm{tmf}$ modules.
@@ -169,6 +159,7 @@
 
 pub mod chain_complex;
 pub mod ext_algebra;
+pub mod lift;
 pub mod resolution;
 pub mod resolution_homomorphism;
 pub mod save;
