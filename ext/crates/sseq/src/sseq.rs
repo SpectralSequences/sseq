@@ -155,7 +155,7 @@ impl<const N: usize, P: SseqProfile<N>> Sseq<N, P> {
     /// # Returns
     ///
     /// Whether a new permanent class was added
-    pub fn add_permanent_class(&mut self, elem: &MultiDegreeElement<N>) -> bool {
+    pub fn add_permanent_class(&mut self, elem: &MultiDegreeElement<'_, N>) -> bool {
         let bd = &mut self.data[elem.degree()];
         let old_dim = bd.permanent_classes.dimension();
         let new_dim = bd.permanent_classes.add_vector(elem.vec());
@@ -201,7 +201,7 @@ impl<const N: usize, P: SseqProfile<N>> Sseq<N, P> {
     pub fn add_differential(
         &mut self,
         r: i32,
-        source: &MultiDegreeElement<N>,
+        source: &MultiDegreeElement<'_, N>,
         target: FpSlice,
     ) -> bool {
         let target_b = P::profile(r, source.degree());
@@ -372,9 +372,9 @@ impl<const N: usize, P: SseqProfile<N>> Sseq<N, P> {
     /// the product is not yet computed.
     pub fn multiply(
         &self,
-        elem: &MultiDegreeElement<N>,
+        elem: &MultiDegreeElement<'_, N>,
         prod: &Product<N>,
-    ) -> Option<MultiDegreeElement<N>> {
+    ) -> Option<MultiDegreeElement<'static, N>> {
         let target_b = elem.degree() + prod.b;
         let matrix = prod.matrices.get(elem.degree())?;
         let mut result = FpVector::new(self.p, self.get_dimension(target_b)?);
@@ -400,10 +400,10 @@ impl<const N: usize, P: SseqProfile<N>> Sseq<N, P> {
     pub fn leibniz(
         &mut self,
         r: i32,
-        elem: &MultiDegreeElement<N>,
+        elem: &MultiDegreeElement<'_, N>,
         source_product: &Product<N>,
         target_product: Option<&Product<N>>,
-    ) -> Option<(i32, MultiDegreeElement<N>)> {
+    ) -> Option<(i32, MultiDegreeElement<'static, N>)> {
         let source = self.multiply(elem, source_product)?;
 
         // The class and the product are both permanent.

@@ -12,9 +12,16 @@ pub mod ordered;
 pub mod range;
 
 pub type Bidegree = MultiDegree<2>;
-pub type BidegreeElement = MultiDegreeElement<2>;
+pub type BidegreeElement<'a> = MultiDegreeElement<'a, 2>;
 pub type BidegreeGenerator = MultiDegreeGenerator<2>;
 pub type OrderedBidegree<O> = OrderedMultiDegree<2, O>;
+
+/// A single grading, as of an algebra or a module over it; converts from and to `i32`.
+pub type Degree = MultiDegree<1>;
+/// An element of a singly graded vector space: a degree and coordinates in its basis.
+pub type DegreeElement<'a> = MultiDegreeElement<'a, 1>;
+/// A basis element of a singly graded vector space: a degree and an index.
+pub type DegreeGenerator = MultiDegreeGenerator<1>;
 
 impl Bidegree {
     pub const fn n_s(n: i32, s: i32) -> Self {

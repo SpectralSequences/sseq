@@ -24,7 +24,7 @@ pub struct MasseyResult {
 
 impl MasseyResult {
     /// Returns a representative element of the Massey product.
-    pub fn representative(&self) -> BidegreeElement {
+    pub fn representative(&self) -> BidegreeElement<'static> {
         BidegreeElement::new(self.degree, self.coset.offset().clone())
     }
 
@@ -40,7 +40,7 @@ where
 {
     /// The bidegree shift of $\langle a, b, -\rangle$: a class `c` produces a bracket in bidegree
     /// `c.degree() + a.degree() + b.degree() - (1, 0)`.
-    fn massey_shift(a: &BidegreeElement, b: &BidegreeElement) -> Bidegree {
+    fn massey_shift(a: &BidegreeElement<'_>, b: &BidegreeElement<'_>) -> Bidegree {
         a.degree() + b.degree() - Bidegree::s_t(1, 0)
     }
 
@@ -49,7 +49,7 @@ where
     /// [`ExtAlgebra::class_product_map`](super::ExtAlgebra::class_product_map).
     fn massey_b_hom(
         &self,
-        b: &BidegreeElement,
+        b: &BidegreeElement<'_>,
         shift: Bidegree,
     ) -> Arc<ResolutionHomomorphism<CC, CC>> {
         self.algebra().class_product_map(b, shift)
@@ -62,7 +62,7 @@ where
     /// sign, so the same kernel). Returns `None` when the product bidegree `c_deg + b.degree()` is
     /// uncomputed, so callers never mistake an uncomputed product for a zero one; a computed but
     /// empty product bidegree correctly yields the full space.
-    fn massey_kernel(&self, b: &BidegreeElement, c_deg: Bidegree) -> Option<Subspace> {
+    fn massey_kernel(&self, b: &BidegreeElement<'_>, c_deg: Bidegree) -> Option<Subspace> {
         let p = self.prime();
         let resolution = self.resolution();
 
@@ -98,10 +98,10 @@ where
     /// empty bidegree yields the (defined) zero bracket, not `None`.
     fn massey_bracket_of(
         &self,
-        a: &BidegreeElement,
+        a: &BidegreeElement<'_>,
         b_hom: Arc<ResolutionHomomorphism<CC, CC>>,
         shift: Bidegree,
-        c: &BidegreeElement,
+        c: &BidegreeElement<'_>,
     ) -> Option<MasseyResult> {
         let p = self.prime();
         let resolution = self.resolution();
@@ -173,8 +173,8 @@ where
     /// values `answers` and the third factor `c` (with coordinates `row`).
     fn massey_result(
         &self,
-        a: &BidegreeElement,
-        c: &BidegreeElement,
+        a: &BidegreeElement<'_>,
+        c: &BidegreeElement<'_>,
         answers: &Matrix,
         row: FpSlice,
         tot: Bidegree,
@@ -191,8 +191,8 @@ where
     /// the bracket bidegree `tot`, as a subspace of $\Ext(M, k)$ at `tot`.
     fn massey_indeterminacy(
         &self,
-        a: &BidegreeElement,
-        c: &BidegreeElement,
+        a: &BidegreeElement<'_>,
+        c: &BidegreeElement<'_>,
         tot: Bidegree,
     ) -> Subspace {
         let mut sub = Subspace::new(self.prime(), self.dimension(tot));
@@ -226,9 +226,9 @@ where
     /// [`massey_iter_a`](Self::massey_iter_a).
     pub fn massey_iter_c(
         &self,
-        a: &BidegreeElement,
-        b: &BidegreeElement,
-    ) -> Vec<(BidegreeElement, MasseyResult)> {
+        a: &BidegreeElement<'_>,
+        b: &BidegreeElement<'_>,
+    ) -> Vec<(BidegreeElement<'static>, MasseyResult)> {
         let shift = Self::massey_shift(a, b);
         let b_hom = self.massey_b_hom(b, shift);
 
@@ -264,9 +264,9 @@ where
     /// that the bracket is defined; it is not verified. Brackets that contain `0` are omitted.
     pub fn massey_iter_a(
         &self,
-        b: &BidegreeElement,
-        c: &BidegreeElement,
-    ) -> Vec<(BidegreeElement, MasseyResult)> {
+        b: &BidegreeElement<'_>,
+        c: &BidegreeElement<'_>,
+    ) -> Vec<(BidegreeElement<'static>, MasseyResult)> {
         let p = self.prime();
         let resolution = self.resolution();
         let unit = self.algebra().resolution();
@@ -353,9 +353,9 @@ where
     /// 0` or `b · c != 0`.
     pub fn massey(
         &self,
-        a: &BidegreeElement,
-        b: &BidegreeElement,
-        c: &BidegreeElement,
+        a: &BidegreeElement<'_>,
+        b: &BidegreeElement<'_>,
+        c: &BidegreeElement<'_>,
     ) -> Option<MasseyResult> {
         let shift = Self::massey_shift(a, b);
         let b_hom = self.massey_b_hom(b, shift);
