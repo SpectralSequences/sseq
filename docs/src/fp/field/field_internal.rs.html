@@ -158,84 +158,90 @@
 <a href=#133 id=133 data-nosnippet>133</a>        }
 <a href=#134 id=134 data-nosnippet>134</a>    }
 <a href=#135 id=135 data-nosnippet>135</a>
-<a href=#136 id=136 data-nosnippet>136</a>    <span class="doccomment">/// Check whether or not a limb is reduced. This may potentially not be faster than calling
-<a href=#137 id=137 data-nosnippet>137</a>    /// [`reduce`](FieldInternal::reduce) directly.
-<a href=#138 id=138 data-nosnippet>138</a>    </span><span class="kw">fn </span>is_reduced(<span class="self">self</span>, limb: Limb) -&gt; bool {
-<a href=#139 id=139 data-nosnippet>139</a>        limb == <span class="self">self</span>.reduce(limb)
+<a href=#136 id=136 data-nosnippet>136</a>    <span class="doccomment">/// Whether `raw`, the bits of one entry, is the encoding of a field element. Stored entries
+<a href=#137 id=137 data-nosnippet>137</a>    /// always are; bits read from outside may not be.
+<a href=#138 id=138 data-nosnippet>138</a>    </span><span class="kw">fn </span>is_reduced_entry(<span class="self">self</span>, raw: Limb) -&gt; bool {
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="self">self</span>.encode(<span class="self">self</span>.decode(raw)) == raw
 <a href=#140 id=140 data-nosnippet>140</a>    }
 <a href=#141 id=141 data-nosnippet>141</a>
-<a href=#142 id=142 data-nosnippet>142</a>    <span class="doccomment">/// Given an interator of `FieldElement&lt;Self&gt;`s, pack all of them into a single limb in order.
-<a href=#143 id=143 data-nosnippet>143</a>    /// It is assumed that the values of the iterator fit into a single limb. If this assumption is
-<a href=#144 id=144 data-nosnippet>144</a>    /// violated, the result will be nonsense.
-<a href=#145 id=145 data-nosnippet>145</a>    </span><span class="kw">fn </span>pack&lt;T: Iterator&lt;Item = FieldElement&lt;<span class="self">Self</span>&gt;&gt;&gt;(<span class="self">self</span>, entries: T) -&gt; Limb {
-<a href=#146 id=146 data-nosnippet>146</a>        <span class="kw">let </span>bit_length = <span class="self">self</span>.bit_length();
-<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">let </span><span class="kw-2">mut </span>result: Limb = <span class="number">0</span>;
-<a href=#148 id=148 data-nosnippet>148</a>        <span class="kw">let </span><span class="kw-2">mut </span>shift = <span class="number">0</span>;
-<a href=#149 id=149 data-nosnippet>149</a>        <span class="kw">for </span>entry <span class="kw">in </span>entries {
-<a href=#150 id=150 data-nosnippet>150</a>            result += <span class="self">self</span>.encode(entry) &lt;&lt; shift;
-<a href=#151 id=151 data-nosnippet>151</a>            shift += bit_length;
-<a href=#152 id=152 data-nosnippet>152</a>        }
-<a href=#153 id=153 data-nosnippet>153</a>        result
-<a href=#154 id=154 data-nosnippet>154</a>    }
-<a href=#155 id=155 data-nosnippet>155</a>
-<a href=#156 id=156 data-nosnippet>156</a>    <span class="doccomment">/// Give an iterator over the entries of `limb`.
-<a href=#157 id=157 data-nosnippet>157</a>    </span><span class="kw">fn </span>unpack(<span class="self">self</span>, limb: Limb) -&gt; LimbIterator&lt;<span class="self">Self</span>&gt; {
-<a href=#158 id=158 data-nosnippet>158</a>        LimbIterator {
-<a href=#159 id=159 data-nosnippet>159</a>            fq: <span class="self">self</span>,
-<a href=#160 id=160 data-nosnippet>160</a>            limb,
-<a href=#161 id=161 data-nosnippet>161</a>            entries: <span class="self">self</span>.entries_per_limb(),
-<a href=#162 id=162 data-nosnippet>162</a>            bit_length: <span class="self">self</span>.bit_length(),
-<a href=#163 id=163 data-nosnippet>163</a>            bit_mask: <span class="self">self</span>.bitmask(),
-<a href=#164 id=164 data-nosnippet>164</a>        }
-<a href=#165 id=165 data-nosnippet>165</a>    }
-<a href=#166 id=166 data-nosnippet>166</a>
-<a href=#167 id=167 data-nosnippet>167</a>    <span class="doccomment">/// Return the number of limbs required to hold `dim` entries.
-<a href=#168 id=168 data-nosnippet>168</a>    </span><span class="kw">fn </span>number(<span class="self">self</span>, dim: usize) -&gt; usize {
-<a href=#169 id=169 data-nosnippet>169</a>        <span class="kw">if </span>dim == <span class="number">0 </span>{
-<a href=#170 id=170 data-nosnippet>170</a>            <span class="number">0
-<a href=#171 id=171 data-nosnippet>171</a>        </span>} <span class="kw">else </span>{
-<a href=#172 id=172 data-nosnippet>172</a>            <span class="self">self</span>.limb_bit_index_pair(dim - <span class="number">1</span>).limb + <span class="number">1
-<a href=#173 id=173 data-nosnippet>173</a>        </span>}
-<a href=#174 id=174 data-nosnippet>174</a>    }
-<a href=#175 id=175 data-nosnippet>175</a>
-<a href=#176 id=176 data-nosnippet>176</a>    <span class="doccomment">/// Return the `Range&lt;usize&gt;` starting at the index of the limb containing the `start`th entry, and
-<a href=#177 id=177 data-nosnippet>177</a>    /// ending at the index of the limb containing the `end`th entry (including the latter).
-<a href=#178 id=178 data-nosnippet>178</a>    </span><span class="kw">fn </span>range(<span class="self">self</span>, start: usize, end: usize) -&gt; Range&lt;usize&gt; {
-<a href=#179 id=179 data-nosnippet>179</a>        <span class="kw">let </span>min = <span class="self">self</span>.limb_bit_index_pair(start).limb;
-<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>max = <span class="self">self</span>.number(end);
-<a href=#181 id=181 data-nosnippet>181</a>        min..max
-<a href=#182 id=182 data-nosnippet>182</a>    }
-<a href=#183 id=183 data-nosnippet>183</a>
-<a href=#184 id=184 data-nosnippet>184</a>    <span class="doccomment">/// Return either `Some(sum)` if no carries happen in the limb, or `None` if some carry does happen.
-<a href=#185 id=185 data-nosnippet>185</a>    </span><span class="comment">// TODO: maybe name this something clearer
-<a href=#186 id=186 data-nosnippet>186</a>    </span><span class="kw">fn </span>truncate(<span class="self">self</span>, sum: Limb) -&gt; <span class="prelude-ty">Option</span>&lt;Limb&gt; {
-<a href=#187 id=187 data-nosnippet>187</a>        <span class="kw">if </span><span class="self">self</span>.is_reduced(sum) {
-<a href=#188 id=188 data-nosnippet>188</a>            <span class="prelude-val">Some</span>(sum)
-<a href=#189 id=189 data-nosnippet>189</a>        } <span class="kw">else </span>{
-<a href=#190 id=190 data-nosnippet>190</a>            <span class="prelude-val">None
-<a href=#191 id=191 data-nosnippet>191</a>        </span>}
-<a href=#192 id=192 data-nosnippet>192</a>    }
-<a href=#193 id=193 data-nosnippet>193</a>}
-<a href=#194 id=194 data-nosnippet>194</a>
-<a href=#195 id=195 data-nosnippet>195</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>LimbIterator&lt;F&gt; {
-<a href=#196 id=196 data-nosnippet>196</a>    fq: F,
-<a href=#197 id=197 data-nosnippet>197</a>    limb: Limb,
-<a href=#198 id=198 data-nosnippet>198</a>    entries: usize,
-<a href=#199 id=199 data-nosnippet>199</a>    bit_length: usize,
-<a href=#200 id=200 data-nosnippet>200</a>    bit_mask: Limb,
-<a href=#201 id=201 data-nosnippet>201</a>}
-<a href=#202 id=202 data-nosnippet>202</a>
-<a href=#203 id=203 data-nosnippet>203</a><span class="kw">impl</span>&lt;F: FieldInternal&gt; Iterator <span class="kw">for </span>LimbIterator&lt;F&gt; {
-<a href=#204 id=204 data-nosnippet>204</a>    <span class="kw">type </span>Item = FieldElement&lt;F&gt;;
-<a href=#205 id=205 data-nosnippet>205</a>
-<a href=#206 id=206 data-nosnippet>206</a>    <span class="kw">fn </span>next(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>::Item&gt; {
-<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">if </span><span class="self">self</span>.entries == <span class="number">0 </span>{
-<a href=#208 id=208 data-nosnippet>208</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#209 id=209 data-nosnippet>209</a>        }
-<a href=#210 id=210 data-nosnippet>210</a>        <span class="self">self</span>.entries -= <span class="number">1</span>;
-<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">let </span>result = <span class="self">self</span>.limb &amp; <span class="self">self</span>.bit_mask;
-<a href=#212 id=212 data-nosnippet>212</a>        <span class="self">self</span>.limb &gt;&gt;= <span class="self">self</span>.bit_length;
-<a href=#213 id=213 data-nosnippet>213</a>        <span class="prelude-val">Some</span>(<span class="self">self</span>.fq.decode(result))
-<a href=#214 id=214 data-nosnippet>214</a>    }
-<a href=#215 id=215 data-nosnippet>215</a>}
+<a href=#142 id=142 data-nosnippet>142</a>    <span class="doccomment">/// Check whether or not a limb is reduced. This may potentially not be faster than calling
+<a href=#143 id=143 data-nosnippet>143</a>    /// [`reduce`](FieldInternal::reduce) directly.
+<a href=#144 id=144 data-nosnippet>144</a>    </span><span class="kw">fn </span>is_reduced(<span class="self">self</span>, limb: Limb) -&gt; bool {
+<a href=#145 id=145 data-nosnippet>145</a>        limb == <span class="self">self</span>.reduce(limb)
+<a href=#146 id=146 data-nosnippet>146</a>    }
+<a href=#147 id=147 data-nosnippet>147</a>
+<a href=#148 id=148 data-nosnippet>148</a>    <span class="doccomment">/// Given an interator of `FieldElement&lt;Self&gt;`s, pack all of them into a single limb in order.
+<a href=#149 id=149 data-nosnippet>149</a>    /// It is assumed that the values of the iterator fit into a single limb. If this assumption is
+<a href=#150 id=150 data-nosnippet>150</a>    /// violated, the result will be nonsense.
+<a href=#151 id=151 data-nosnippet>151</a>    </span><span class="kw">fn </span>pack&lt;T: Iterator&lt;Item = FieldElement&lt;<span class="self">Self</span>&gt;&gt;&gt;(<span class="self">self</span>, entries: T) -&gt; Limb {
+<a href=#152 id=152 data-nosnippet>152</a>        <span class="kw">let </span>bit_length = <span class="self">self</span>.bit_length();
+<a href=#153 id=153 data-nosnippet>153</a>        <span class="kw">let </span><span class="kw-2">mut </span>result: Limb = <span class="number">0</span>;
+<a href=#154 id=154 data-nosnippet>154</a>        <span class="kw">let </span><span class="kw-2">mut </span>shift = <span class="number">0</span>;
+<a href=#155 id=155 data-nosnippet>155</a>        <span class="kw">for </span>entry <span class="kw">in </span>entries {
+<a href=#156 id=156 data-nosnippet>156</a>            result += <span class="self">self</span>.encode(entry) &lt;&lt; shift;
+<a href=#157 id=157 data-nosnippet>157</a>            shift += bit_length;
+<a href=#158 id=158 data-nosnippet>158</a>        }
+<a href=#159 id=159 data-nosnippet>159</a>        result
+<a href=#160 id=160 data-nosnippet>160</a>    }
+<a href=#161 id=161 data-nosnippet>161</a>
+<a href=#162 id=162 data-nosnippet>162</a>    <span class="doccomment">/// Give an iterator over the entries of `limb`.
+<a href=#163 id=163 data-nosnippet>163</a>    </span><span class="kw">fn </span>unpack(<span class="self">self</span>, limb: Limb) -&gt; LimbIterator&lt;<span class="self">Self</span>&gt; {
+<a href=#164 id=164 data-nosnippet>164</a>        LimbIterator {
+<a href=#165 id=165 data-nosnippet>165</a>            fq: <span class="self">self</span>,
+<a href=#166 id=166 data-nosnippet>166</a>            limb,
+<a href=#167 id=167 data-nosnippet>167</a>            entries: <span class="self">self</span>.entries_per_limb(),
+<a href=#168 id=168 data-nosnippet>168</a>            bit_length: <span class="self">self</span>.bit_length(),
+<a href=#169 id=169 data-nosnippet>169</a>            bit_mask: <span class="self">self</span>.bitmask(),
+<a href=#170 id=170 data-nosnippet>170</a>        }
+<a href=#171 id=171 data-nosnippet>171</a>    }
+<a href=#172 id=172 data-nosnippet>172</a>
+<a href=#173 id=173 data-nosnippet>173</a>    <span class="doccomment">/// Return the number of limbs required to hold `dim` entries.
+<a href=#174 id=174 data-nosnippet>174</a>    </span><span class="kw">fn </span>number(<span class="self">self</span>, dim: usize) -&gt; usize {
+<a href=#175 id=175 data-nosnippet>175</a>        <span class="kw">if </span>dim == <span class="number">0 </span>{
+<a href=#176 id=176 data-nosnippet>176</a>            <span class="number">0
+<a href=#177 id=177 data-nosnippet>177</a>        </span>} <span class="kw">else </span>{
+<a href=#178 id=178 data-nosnippet>178</a>            <span class="self">self</span>.limb_bit_index_pair(dim - <span class="number">1</span>).limb + <span class="number">1
+<a href=#179 id=179 data-nosnippet>179</a>        </span>}
+<a href=#180 id=180 data-nosnippet>180</a>    }
+<a href=#181 id=181 data-nosnippet>181</a>
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="doccomment">/// Return the `Range&lt;usize&gt;` starting at the index of the limb containing the `start`th entry, and
+<a href=#183 id=183 data-nosnippet>183</a>    /// ending at the index of the limb containing the `end`th entry (including the latter).
+<a href=#184 id=184 data-nosnippet>184</a>    </span><span class="kw">fn </span>range(<span class="self">self</span>, start: usize, end: usize) -&gt; Range&lt;usize&gt; {
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="kw">let </span>min = <span class="self">self</span>.limb_bit_index_pair(start).limb;
+<a href=#186 id=186 data-nosnippet>186</a>        <span class="kw">let </span>max = <span class="self">self</span>.number(end);
+<a href=#187 id=187 data-nosnippet>187</a>        min..max
+<a href=#188 id=188 data-nosnippet>188</a>    }
+<a href=#189 id=189 data-nosnippet>189</a>
+<a href=#190 id=190 data-nosnippet>190</a>    <span class="doccomment">/// Return either `Some(sum)` if no carries happen in the limb, or `None` if some carry does happen.
+<a href=#191 id=191 data-nosnippet>191</a>    </span><span class="comment">// TODO: maybe name this something clearer
+<a href=#192 id=192 data-nosnippet>192</a>    </span><span class="kw">fn </span>truncate(<span class="self">self</span>, sum: Limb) -&gt; <span class="prelude-ty">Option</span>&lt;Limb&gt; {
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="kw">if </span><span class="self">self</span>.is_reduced(sum) {
+<a href=#194 id=194 data-nosnippet>194</a>            <span class="prelude-val">Some</span>(sum)
+<a href=#195 id=195 data-nosnippet>195</a>        } <span class="kw">else </span>{
+<a href=#196 id=196 data-nosnippet>196</a>            <span class="prelude-val">None
+<a href=#197 id=197 data-nosnippet>197</a>        </span>}
+<a href=#198 id=198 data-nosnippet>198</a>    }
+<a href=#199 id=199 data-nosnippet>199</a>}
+<a href=#200 id=200 data-nosnippet>200</a>
+<a href=#201 id=201 data-nosnippet>201</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>LimbIterator&lt;F&gt; {
+<a href=#202 id=202 data-nosnippet>202</a>    fq: F,
+<a href=#203 id=203 data-nosnippet>203</a>    limb: Limb,
+<a href=#204 id=204 data-nosnippet>204</a>    entries: usize,
+<a href=#205 id=205 data-nosnippet>205</a>    bit_length: usize,
+<a href=#206 id=206 data-nosnippet>206</a>    bit_mask: Limb,
+<a href=#207 id=207 data-nosnippet>207</a>}
+<a href=#208 id=208 data-nosnippet>208</a>
+<a href=#209 id=209 data-nosnippet>209</a><span class="kw">impl</span>&lt;F: FieldInternal&gt; Iterator <span class="kw">for </span>LimbIterator&lt;F&gt; {
+<a href=#210 id=210 data-nosnippet>210</a>    <span class="kw">type </span>Item = FieldElement&lt;F&gt;;
+<a href=#211 id=211 data-nosnippet>211</a>
+<a href=#212 id=212 data-nosnippet>212</a>    <span class="kw">fn </span>next(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>::Item&gt; {
+<a href=#213 id=213 data-nosnippet>213</a>        <span class="kw">if </span><span class="self">self</span>.entries == <span class="number">0 </span>{
+<a href=#214 id=214 data-nosnippet>214</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#215 id=215 data-nosnippet>215</a>        }
+<a href=#216 id=216 data-nosnippet>216</a>        <span class="self">self</span>.entries -= <span class="number">1</span>;
+<a href=#217 id=217 data-nosnippet>217</a>        <span class="kw">let </span>result = <span class="self">self</span>.limb &amp; <span class="self">self</span>.bit_mask;
+<a href=#218 id=218 data-nosnippet>218</a>        <span class="self">self</span>.limb &gt;&gt;= <span class="self">self</span>.bit_length;
+<a href=#219 id=219 data-nosnippet>219</a>        <span class="prelude-val">Some</span>(<span class="self">self</span>.fq.decode(result))
+<a href=#220 id=220 data-nosnippet>220</a>    }
+<a href=#221 id=221 data-nosnippet>221</a>}
 </code></pre></div></section></main></body></html>

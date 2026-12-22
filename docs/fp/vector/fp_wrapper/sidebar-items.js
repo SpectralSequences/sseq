@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["FpSlice","FpSliceMut","FpVector","FpVectorIterator","FpVectorNonZeroIterator"],"mod":["helpers","macros_generic"]};
+window.SIDEBAR_ITEMS = {"enum":["FpVectorBase","FpVectorIterator","FpVectorNonZeroIterator"],"mod":["helpers","macros_generic"],"type":["FpCow","FpSlice","FpSliceMut","FpVector"]};

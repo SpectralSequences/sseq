@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["FqSlice","FqSliceMut","FqVector"]};
+window.SIDEBAR_ITEMS = {"struct":["FqVectorBase"],"trait":["Repr","ReprMut"],"type":["FqCow","FqSlice","FqSliceMut","FqVector"]};

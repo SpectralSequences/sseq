@@ -455,12 +455,12 @@
 <a href=#430 id=430 data-nosnippet>430</a>
 <a href=#431 id=431 data-nosnippet>431</a>    <span class="kw">pub fn </span>row(<span class="kw-2">&amp;</span><span class="self">self</span>, row: usize) -&gt; FpSlice&lt;<span class="lifetime">'_</span>&gt; {
 <a href=#432 id=432 data-nosnippet>432</a>        <span class="kw">let </span>limb_range = row_to_limb_range(row, <span class="self">self</span>.stride);
-<a href=#433 id=433 data-nosnippet>433</a>        FpSlice::new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;</span><span class="self">self</span>.data[limb_range], <span class="number">0</span>, <span class="self">self</span>.columns)
+<a href=#433 id=433 data-nosnippet>433</a>        FpSlice::_new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;</span><span class="self">self</span>.data[limb_range], <span class="number">0</span>, <span class="self">self</span>.columns)
 <a href=#434 id=434 data-nosnippet>434</a>    }
 <a href=#435 id=435 data-nosnippet>435</a>
 <a href=#436 id=436 data-nosnippet>436</a>    <span class="kw">pub fn </span>row_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>, row: usize) -&gt; FpSliceMut&lt;<span class="lifetime">'_</span>&gt; {
 <a href=#437 id=437 data-nosnippet>437</a>        <span class="kw">let </span>limb_range = row_to_limb_range(row, <span class="self">self</span>.stride);
-<a href=#438 id=438 data-nosnippet>438</a>        FpSliceMut::new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;mut </span><span class="self">self</span>.data[limb_range], <span class="number">0</span>, <span class="self">self</span>.columns)
+<a href=#438 id=438 data-nosnippet>438</a>        FpSliceMut::_new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;mut </span><span class="self">self</span>.data[limb_range], <span class="number">0</span>, <span class="self">self</span>.columns)
 <a href=#439 id=439 data-nosnippet>439</a>    }
 <a href=#440 id=440 data-nosnippet>440</a>}
 <a href=#441 id=441 data-nosnippet>441</a>
@@ -481,7 +481,7 @@
 <a href=#456 id=456 data-nosnippet>456</a>                </span>.data
 <a href=#457 id=457 data-nosnippet>457</a>                .chunks_mut(<span class="self">self</span>.stride)
 <a href=#458 id=458 data-nosnippet>458</a>                .take(logical_rows) <span class="comment">// Only iterate over logical rows
-<a href=#459 id=459 data-nosnippet>459</a>                </span>.map(<span class="kw">move </span>|row| FpSliceMut::new(p, row, <span class="number">0</span>, columns));
+<a href=#459 id=459 data-nosnippet>459</a>                </span>.map(<span class="kw">move </span>|row| FpSliceMut::_new(p, row, <span class="number">0</span>, columns));
 <a href=#460 id=460 data-nosnippet>460</a>            Either::Right(rows)
 <a href=#461 id=461 data-nosnippet>461</a>        }
 <a href=#462 id=462 data-nosnippet>462</a>    }
@@ -500,7 +500,7 @@
 <a href=#475 id=475 data-nosnippet>475</a>                </span>.data
 <a href=#476 id=476 data-nosnippet>476</a>                .maybe_par_chunks_mut(<span class="self">self</span>.stride)
 <a href=#477 id=477 data-nosnippet>477</a>                .take(logical_rows) <span class="comment">// Only iterate over logical rows
-<a href=#478 id=478 data-nosnippet>478</a>                </span>.map(<span class="kw">move </span>|row| FpSliceMut::new(p, row, <span class="number">0</span>, columns));
+<a href=#478 id=478 data-nosnippet>478</a>                </span>.map(<span class="kw">move </span>|row| FpSliceMut::_new(p, row, <span class="number">0</span>, columns));
 <a href=#479 id=479 data-nosnippet>479</a>            Either::Right(rows)
 <a href=#480 id=480 data-nosnippet>480</a>        }
 <a href=#481 id=481 data-nosnippet>481</a>    }
@@ -604,8 +604,8 @@
 <a href=#579 id=579 data-nosnippet>579</a>        <span class="kw">let </span>row1 = <span class="kw">unsafe </span>{ std::slice::from_raw_parts_mut(ptr.add(i * <span class="self">self</span>.stride), <span class="self">self</span>.stride) };
 <a href=#580 id=580 data-nosnippet>580</a>        <span class="kw">let </span>row2 = <span class="kw">unsafe </span>{ std::slice::from_raw_parts_mut(ptr.add(j * <span class="self">self</span>.stride), <span class="self">self</span>.stride) };
 <a href=#581 id=581 data-nosnippet>581</a>        (
-<a href=#582 id=582 data-nosnippet>582</a>            FpSliceMut::new(<span class="self">self</span>.prime(), row1, <span class="number">0</span>, <span class="self">self</span>.columns),
-<a href=#583 id=583 data-nosnippet>583</a>            FpSliceMut::new(<span class="self">self</span>.prime(), row2, <span class="number">0</span>, <span class="self">self</span>.columns),
+<a href=#582 id=582 data-nosnippet>582</a>            FpSliceMut::_new(<span class="self">self</span>.prime(), row1, <span class="number">0</span>, <span class="self">self</span>.columns),
+<a href=#583 id=583 data-nosnippet>583</a>            FpSliceMut::_new(<span class="self">self</span>.prime(), row2, <span class="number">0</span>, <span class="self">self</span>.columns),
 <a href=#584 id=584 data-nosnippet>584</a>        )
 <a href=#585 id=585 data-nosnippet>585</a>    }
 <a href=#586 id=586 data-nosnippet>586</a>
@@ -1358,7 +1358,7 @@
 <a href=#1333 id=1333 data-nosnippet>1333</a>        <span class="kw">let </span>start_idx = <span class="self">self</span>.start[start];
 <a href=#1334 id=1334 data-nosnippet>1334</a>        <span class="kw">let </span>end_idx = <span class="self">self</span>.end[end];
 <a href=#1335 id=1335 data-nosnippet>1335</a>        <span class="kw">let </span>limb_range = row_to_limb_range(i, <span class="self">self</span>.stride);
-<a href=#1336 id=1336 data-nosnippet>1336</a>        FpSliceMut::new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;mut </span><span class="self">self</span>.data[limb_range], start_idx, end_idx)
+<a href=#1336 id=1336 data-nosnippet>1336</a>        FpSliceMut::_new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;mut </span><span class="self">self</span>.data[limb_range], start_idx, end_idx)
 <a href=#1337 id=1337 data-nosnippet>1337</a>    }
 <a href=#1338 id=1338 data-nosnippet>1338</a>
 <a href=#1339 id=1339 data-nosnippet>1339</a>    <span class="kw">pub fn </span>row_segment(<span class="kw-2">&amp;</span><span class="self">self</span>, i: usize, start: usize, end: usize) -&gt; FpSlice&lt;<span class="lifetime">'_</span>&gt; {
@@ -1509,7 +1509,7 @@
 <a href=#1484 id=1484 data-nosnippet>1484</a>        <span class="kw">let </span>end = <span class="self">self</span>.col_end;
 <a href=#1485 id=1485 data-nosnippet>1485</a>        (<span class="number">0</span>..<span class="self">self</span>.rows).map(<span class="kw">move </span>|row_idx| {
 <a href=#1486 id=1486 data-nosnippet>1486</a>            <span class="kw">let </span>limb_range = row_to_limb_range(row_idx, <span class="self">self</span>.stride);
-<a href=#1487 id=1487 data-nosnippet>1487</a>            FpSlice::new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;</span><span class="self">self</span>.data[limb_range], start, end)
+<a href=#1487 id=1487 data-nosnippet>1487</a>            FpSlice::_new(<span class="self">self</span>.prime(), <span class="kw-2">&amp;</span><span class="self">self</span>.data[limb_range], start, end)
 <a href=#1488 id=1488 data-nosnippet>1488</a>        })
 <a href=#1489 id=1489 data-nosnippet>1489</a>    }
 <a href=#1490 id=1490 data-nosnippet>1490</a>
@@ -1524,7 +1524,7 @@
 <a href=#1499 id=1499 data-nosnippet>1499</a>            <span class="kw">let </span>rows = <span class="self">self
 <a href=#1500 id=1500 data-nosnippet>1500</a>                </span>.data
 <a href=#1501 id=1501 data-nosnippet>1501</a>                .chunks_mut(<span class="self">self</span>.stride)
-<a href=#1502 id=1502 data-nosnippet>1502</a>                .map(<span class="kw">move </span>|row| FpSliceMut::new(p, row, start, end));
+<a href=#1502 id=1502 data-nosnippet>1502</a>                .map(<span class="kw">move </span>|row| FpSliceMut::_new(p, row, start, end));
 <a href=#1503 id=1503 data-nosnippet>1503</a>            Either::Right(rows)
 <a href=#1504 id=1504 data-nosnippet>1504</a>        }
 <a href=#1505 id=1505 data-nosnippet>1505</a>    }
@@ -1542,14 +1542,14 @@
 <a href=#1517 id=1517 data-nosnippet>1517</a>            <span class="kw">let </span>rows = <span class="self">self
 <a href=#1518 id=1518 data-nosnippet>1518</a>                </span>.data
 <a href=#1519 id=1519 data-nosnippet>1519</a>                .maybe_par_chunks_mut(<span class="self">self</span>.stride)
-<a href=#1520 id=1520 data-nosnippet>1520</a>                .map(<span class="kw">move </span>|row| FpSliceMut::new(p, row, start, end));
+<a href=#1520 id=1520 data-nosnippet>1520</a>                .map(<span class="kw">move </span>|row| FpSliceMut::_new(p, row, start, end));
 <a href=#1521 id=1521 data-nosnippet>1521</a>            Either::Right(rows)
 <a href=#1522 id=1522 data-nosnippet>1522</a>        }
 <a href=#1523 id=1523 data-nosnippet>1523</a>    }
 <a href=#1524 id=1524 data-nosnippet>1524</a>
 <a href=#1525 id=1525 data-nosnippet>1525</a>    <span class="kw">pub fn </span>row(<span class="kw-2">&amp;mut </span><span class="self">self</span>, row: usize) -&gt; FpSlice&lt;<span class="lifetime">'_</span>&gt; {
 <a href=#1526 id=1526 data-nosnippet>1526</a>        <span class="kw">let </span>limb_range = row_to_limb_range(row, <span class="self">self</span>.stride);
-<a href=#1527 id=1527 data-nosnippet>1527</a>        FpSlice::new(
+<a href=#1527 id=1527 data-nosnippet>1527</a>        FpSlice::_new(
 <a href=#1528 id=1528 data-nosnippet>1528</a>            <span class="self">self</span>.prime(),
 <a href=#1529 id=1529 data-nosnippet>1529</a>            <span class="kw-2">&amp;</span><span class="self">self</span>.data[limb_range],
 <a href=#1530 id=1530 data-nosnippet>1530</a>            <span class="self">self</span>.col_start,
@@ -1559,7 +1559,7 @@
 <a href=#1534 id=1534 data-nosnippet>1534</a>
 <a href=#1535 id=1535 data-nosnippet>1535</a>    <span class="kw">pub fn </span>row_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>, row: usize) -&gt; FpSliceMut&lt;<span class="lifetime">'_</span>&gt; {
 <a href=#1536 id=1536 data-nosnippet>1536</a>        <span class="kw">let </span>limb_range = row_to_limb_range(row, <span class="self">self</span>.stride);
-<a href=#1537 id=1537 data-nosnippet>1537</a>        FpSliceMut::new(
+<a href=#1537 id=1537 data-nosnippet>1537</a>        FpSliceMut::_new(
 <a href=#1538 id=1538 data-nosnippet>1538</a>            <span class="self">self</span>.prime(),
 <a href=#1539 id=1539 data-nosnippet>1539</a>            <span class="kw-2">&amp;mut </span><span class="self">self</span>.data[limb_range],
 <a href=#1540 id=1540 data-nosnippet>1540</a>            <span class="self">self</span>.col_start,
