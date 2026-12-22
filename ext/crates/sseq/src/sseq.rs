@@ -594,6 +594,7 @@ mod tests {
     use crate::coordinates::BidegreeElement;
 
     #[test]
+    #[cfg(feature = "odd-primes")]
     fn test_sseq_differential() {
         let p = ValidPrime::new(3);
         let mut sseq = Sseq::<2, Adams>::new(p);

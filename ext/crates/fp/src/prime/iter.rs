@@ -45,6 +45,7 @@ impl Iterator for BitflagIterator {
 ///
 /// # Example
 /// ```
+/// # #[cfg(feature = "odd-primes")] {
 /// # use fp::prime::{iter::combinations, ValidPrime};
 /// let mut iter = combinations(ValidPrime::new(3), 2);
 ///
@@ -58,6 +59,7 @@ impl Iterator for BitflagIterator {
 /// assert_eq!(iter.next(), Some(vec![2, 1]));
 /// assert_eq!(iter.next(), Some(vec![2, 2]));
 /// assert_eq!(iter.next(), None);
+/// # }
 /// ```
 pub fn combinations(p: impl Into<u32>, len: usize) -> impl Iterator<Item = Vec<u32>> {
     let p = p.into();

@@ -6,12 +6,30 @@ use ext::{
 use rstest::rstest;
 use sseq::coordinates::Bidegree;
 
+/// Resolving in uneven increments gives the same result as resolving in one go.
 #[rstest]
 #[trace]
 fn test_iterate(
-    #[values("S_2", "S_3", "Ceta", "Calpha", "C3", "Joker")] module_name: &str,
+    #[values("S_2", "Ceta", "Joker")] module_name: &str,
     #[values(AlgebraType::Adem, AlgebraType::Milnor)] algebra: AlgebraType,
 ) {
+    check_iterate(module_name, algebra);
+}
+
+/// [`test_iterate`] for modules over odd primes.
+#[cfg(feature = "odd-primes")]
+#[rstest]
+#[trace]
+fn test_iterate_odd(
+    #[values("S_3", "Calpha", "C3")] module_name: &str,
+    #[values(AlgebraType::Adem, AlgebraType::Milnor)] algebra: AlgebraType,
+) {
+    check_iterate(module_name, algebra);
+}
+
+/// Resolve `module_name` over `algebra` through a fixed bidegree, once directly and once in
+/// uneven increments, and check that the two agree.
+fn check_iterate(module_name: &str, algebra: AlgebraType) {
     let json = load_module_json(module_name).unwrap();
 
     // Asking for a basis the module cannot be built in is an error, not a silent switch.

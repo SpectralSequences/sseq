@@ -392,7 +392,10 @@ pub(crate) mod tests {
 
     #[test]
     fn binomial_test() {
-        let entries = [[2, 2, 1, 0], [2, 3, 1, 1], [3, 1090, 730, 1], [7, 3, 2, 3]];
+        #[cfg_attr(not(feature = "odd-primes"), expect(unused_mut))]
+        let mut entries = vec![[2, 2, 1, 0], [2, 3, 1, 1]];
+        #[cfg(feature = "odd-primes")]
+        entries.extend([[3, 1090, 730, 1], [7, 3, 2, 3]]);
 
         for entry in &entries {
             assert_eq!(
@@ -427,10 +430,15 @@ pub(crate) mod tests {
 
     #[test]
     fn binomial_cmp() {
+        #[cfg_attr(not(feature = "odd-primes"), expect(unused_mut))]
+        let mut primes = vec![2];
+        #[cfg(feature = "odd-primes")]
+        primes.extend([3, 5, 7, 11]);
+
         for n in 0..12 {
             for j in 0..=n {
                 let ans = binomial_full(n, j);
-                for &p in &[2, 3, 5, 7, 11] {
+                for &p in &primes {
                     assert_eq!(
                         u32::binomial(ValidPrime::new(p), n, j),
                         ans % p,
