@@ -133,6 +133,12 @@ pub trait FieldInternal:
         }
     }
 
+    /// Whether `raw`, the bits of one entry, is the encoding of a field element. Stored entries
+    /// always are; bits read from outside may not be.
+    fn is_reduced_entry(self, raw: Limb) -> bool {
+        self.encode(self.decode(raw)) == raw
+    }
+
     /// Check whether or not a limb is reduced. This may potentially not be faster than calling
     /// [`reduce`](FieldInternal::reduce) directly.
     fn is_reduced(self, limb: Limb) -> bool {

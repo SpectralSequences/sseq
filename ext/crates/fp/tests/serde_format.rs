@@ -255,6 +255,21 @@ fn fpvector_p3_json_format() {
     .assert_eq(&s);
 }
 
+/// Bits outside the entries carry no data and are cleared; an entry that does not encode a field
+/// element is an error naming it.
+#[test]
+fn fpvector_deserialize_validates() {
+    let padded: FpVector =
+        serde_json::from_str(r#"{"fq":{"p":3},"len":1,"limbs":[9223372036854775809]}"#).unwrap();
+    assert_eq!(padded, FpVector::from_slice(p(3), &[1]));
+
+    let err = serde_json::from_str::<FpVector>(r#"{"fq":{"p":3},"len":2,"limbs":[3]}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("entry 0"), "{err}");
+    assert!(err.contains("does not encode a field element"), "{err}");
+}
+
 #[test]
 fn fpvector_p5_json_format() {
     let v = FpVector::from_slice(p(5), &[4, 2, 0, 3]);
@@ -322,4 +337,22 @@ fn quasi_inverse_p2_json_format() {
           }
         }"#]]
     .assert_eq(&s);
+}
+
+/// An `FpCow` serializes exactly as the owned vector with its entries, borrowed or not, and reads
+/// back equal.
+#[test]
+fn fp_cow_serializes_as_vector() {
+    use fp::vector::FpCow;
+
+    let p = ValidPrime::new(2);
+    let source = FpVector::from_slice(p, &[1, 0, 1, 1, 0, 1, 0, 0, 1]);
+    let cow = source.slice(3, 8).into_cow();
+    let json = serde_json::to_string(&cow).unwrap();
+    assert_eq!(
+        json,
+        serde_json::to_string(&source.slice(3, 8).to_owned()).unwrap()
+    );
+    let back: FpCow = serde_json::from_str(&json).unwrap();
+    assert!(back == cow);
 }
